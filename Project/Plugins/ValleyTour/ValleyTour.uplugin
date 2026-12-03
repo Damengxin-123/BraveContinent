@@ -1,0 +1,9 @@
+{
+    "FileVersion": 3,
+    "Version": 1,
+    "VersionName": "1.0",
+    "FriendlyName": "天柱山游历",
+    "Description": "控制勇者大陆山腹数据层、升降台与本地试玩路线。",
+    "EnabledByDefault": true,
+    "Modules": [{ "Name": "ValleyTour", "Type": "Runtime", "LoadingPhase": "Default" }]
+}

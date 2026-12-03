@@ -1,0 +1,76 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "LxGameStateTypes.h"
+#include "LxARPG/LxSource/Model/Quest/Logic/LxLocalQuestSyncModule.h"
+#include "Subsystems/LocalPlayerSubsystem.h"
+#include "LxLocalPlayerSubsystem.generated.h"
+
+class ALxBaseCharacter;
+class ALxPlayerController;
+class ULxInteractionUIManager;
+class ULxUIManager;
+
+#define GET_LOCAL_PLAYER_SYSTEM() ULxLocalPlayerSubsystem::GetFromLocalPlayer(GetLocalPlayer())
+
+/** 本地玩家子系统，负责缓存本地玩家相关的控制器、输入组件和 UI 管理器引用。 */
+UCLASS(DisplayName="本地玩家子系统")
+class LXARPG_API ULxLocalPlayerSubsystem : public ULocalPlayerSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	/** 仅在完成迁移配置并显式启用后建立运行实例。 */
+	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
+
+	virtual void Deinitialize() override;
+
+	static ULxLocalPlayerSubsystem* GetFromLocalPlayer(const ULocalPlayer* LocalPlayer);
+
+	void SetPlayerControllerQuote(ALxPlayerController* InPlayerController);
+	void SetControlledCharacter(ALxBaseCharacter* InCharacter);
+
+	/** 获取主 UI 管理器。 */
+	UFUNCTION(BlueprintCallable, Category="本地玩家子系统", DisplayName="获取UI管理器")
+	ULxUIManager* GetUIManager() const { return m_pUIManager; }
+
+	/** 获取主 UI 管理器内部的交互 UI 子管理器。 */
+	UFUNCTION(BlueprintCallable, Category="本地玩家子系统", DisplayName="获取交互UI管理器")
+	ULxInteractionUIManager* GetInteractionUIManager() const;
+
+	/** 获取本地玩家当前所处的游戏流程状态。 */
+	UFUNCTION(BlueprintPure, Category="本地玩家子系统|游戏状态", DisplayName="获取游戏状态")
+	ELxGameState GetGameState() const { return m_GameState; }
+
+	/** 设置本地玩家当前所处的游戏流程状态；状态未变化时不会重复广播事件。 */
+	UFUNCTION(BlueprintCallable, Category="本地玩家子系统|游戏状态", DisplayName="设置游戏状态")
+	void SetGameState(ELxGameState InGameState);
+
+	/** 查询当前状态是否允许使用角色相关功能与 UI。 */
+	UFUNCTION(BlueprintPure, Category="本地玩家子系统|游戏状态", DisplayName="是否允许使用角色相关功能")
+	bool IsCharacterFeatureAvailable() const;
+
+	/** 游戏流程状态变化事件，依次提供变化前与变化后的状态。 */
+	FOnLxGameStateChanged OnGameStateChanged;
+
+	/** 获取随本地控制角色切换的任务同步模块。 */
+	FLxLocalQuestSyncModule& GetQuestSyncModule() { return QuestSyncModule; }
+
+private:
+	/** 本地任务快照及其更新事件。 */
+	FLxLocalQuestSyncModule QuestSyncModule;
+
+	/** 本地玩家当前所处的游戏流程状态。 */
+	UPROPERTY(VisibleInstanceOnly, BlueprintGetter=GetGameState, Category="本地玩家子系统|游戏状态",
+		DisplayName="当前游戏状态")
+	ELxGameState m_GameState = ELxGameState::OpeningGame;
+
+	UPROPERTY()
+	TObjectPtr<ALxPlayerController> m_pPlayerController = nullptr;
+
+	UPROPERTY()
+	TObjectPtr<ALxBaseCharacter> m_pControlledCharacter = nullptr;
+
+	UPROPERTY()
+	TObjectPtr<ULxUIManager> m_pUIManager = nullptr;
+};

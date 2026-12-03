@@ -1,0 +1,10 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.1",
+  "FriendlyName": "Niagara 中文名称",
+  "Description": "为 Niagara 编辑器提供简体中文与英文对照名称。",
+  "Category": "Editor",
+  "EnabledByDefault": true,
+  "Modules": [{ "Name": "NiagaraChinese", "Type": "Editor", "LoadingPhase": "PreDefault" }]
+}

@@ -1,0 +1,10 @@
+{
+    "FileVersion": 3,
+    "Version": 1,
+    "VersionName": "1.0",
+    "FriendlyName": "勇者大陆地图制作",
+    "Description": "仅用于编辑器内生成网格地形与分区景物，保存的关卡使用引擎原生类型。",
+    "EnabledByDefault": false,
+    "Modules": [{ "Name": "WorldMapBake", "Type": "Editor", "LoadingPhase": "Default" }],
+    "Plugins": [{ "Name": "MeshPartition", "Enabled": true }, { "Name": "ValleyTour", "Enabled": true }]
+}

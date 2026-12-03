@@ -9,4 +9,7 @@ UCLASS(Blueprintable, hidecategories = (Input, Movement, Collision, Rendering, H
 class BRAVECONTINENT_API ABraveContinentGameMode : public AGameModeBase
 {
 	GENERATED_BODY()
+public:
+	/** 使用原生角色和控制器创建基础可玩会话。 */
+	ABraveContinentGameMode();
 };

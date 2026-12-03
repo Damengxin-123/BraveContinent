@@ -1,0 +1,89 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "LxCharacterEffectModuleBase.h"
+#include "LxARPG/LxSource/Model/Damage/DataType/LxDamageCalculationTypes.h"
+#include "LxARPG/LxSource/Model/Skill/DataType/LxSkillEntryPackage.h"
+#include "LxCharacterEffectProcessComponent.generated.h"
+
+class ULxCharacterDataTransferComponent;
+class ULxDamageCalculationFlow;
+class ULxSkill;
+class ALxSkillUnitActor;
+
+/** 角色受到伤害后的实际承受结果事件。 */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnLxCharacterEffectProcessDamageReceived, const FLxDamageReceiveResult&, DamageReceiveResult, AActor*, AttackerActor);
+
+/** 角色效果处理模块，负责解析技能词条、计算伤害并生成最终可传递的效果数据包。 */
+UCLASS(BlueprintType, EditInlineNew, DefaultToInstanced, DisplayName="角色效果处理模块")
+class LXARPG_API ULxCharacterEffectProcessModule : public ULxCharacterEffectModuleBase
+{
+	GENERATED_BODY()
+
+public:
+	/** 创建角色效果处理模块。 */
+	ULxCharacterEffectProcessModule();
+
+	/** 处理技能命中结果，将技能词条和有效目标转换为最终效果包并交给数据中转组件发送。 */
+	UFUNCTION(BlueprintCallable, Category="角色效果处理", DisplayName="处理技能命中效果")
+	void ProcessSkillHitEffects(ULxSkill* SourceSkill, const TArray<FLxSkillEntryPackage>& InSkillEntryPackages,
+		const TArray<AActor*>& HitTargets, bool bPersistentEffect = false,
+		ALxSkillUnitActor* PersistentSourceSkillUnit = nullptr);
+
+	/** 向目标发送同技能来源的空替换效果包，解除此前由持续依附或光环施加的缓存效果。 */
+	UFUNCTION(BlueprintCallable, Category="角色效果处理", DisplayName="解除持续技能效果")
+	void RemovePersistentSkillEffects(ALxSkillUnitActor* SourceSkillUnit, const TArray<AActor*>& EffectTargets);
+
+	/** 基于已有效果包计算当前角色对目标的最终输出效果包。 */
+	UFUNCTION(BlueprintCallable, Category="角色效果处理", DisplayName="构建输出效果包")
+	bool BuildOutgoingEffectPackage(const FLxEffectPackage& InSourceEffectPackage, AActor* TargetActor, FLxEffectPackage& OutEffectPackage);
+
+	/** 接收包含伤害的效果包，计算最终承受结果并按需应用到当前角色。 */
+	UFUNCTION(BlueprintCallable, Category="角色效果处理", DisplayName="接收输入效果包")
+	bool ReceiveIncomingEffectPackage(const FLxEffectPackage& InEffectPackage, FLxDamageReceiveResult& OutDamageReceiveResult, bool bApplyResult = true);
+
+	/** 获取效果计算流程。 */
+	UFUNCTION(BlueprintPure, Category="角色效果处理", DisplayName="获取效果计算流程")
+	ULxDamageCalculationFlow* GetDamageCalculationFlow() const { return DamageCalculationFlow; }
+
+	/** 角色受到伤害后的实际承受结果事件。 */
+	UPROPERTY(BlueprintAssignable, Category="角色效果处理", DisplayName="受到伤害事件")
+	FOnLxCharacterEffectProcessDamageReceived OnCharacterDamageReceived;
+
+protected:
+	/** 初始化效果处理模块依赖。 */
+	virtual void OnModuleInitialize() override;
+
+	/** 当前角色运行时使用的效果计算流程实例，由游戏设置中的全局流程类型创建。 */
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="角色效果处理", DisplayName="运行时效果计算流程")
+	TObjectPtr<ULxDamageCalculationFlow> DamageCalculationFlow;
+
+private:
+	/** 队长的协战记忆只从主机实际承伤结果更新，不参与复制与存档。 */
+	friend struct FLxCompanionCombat;
+	/** 队长最近实际命中的敌人。 */
+	TWeakObjectPtr<ALxBaseCharacter> LastPartyTarget;
+	/** 队长最近一次命中的世界时间，单位为秒。 */
+	double LastPartyHitSeconds = 0.00;
+	/** 最近攻击过队长或其伙伴的敌人。 */
+	TWeakObjectPtr<ALxBaseCharacter> LastPartyThreat;
+	/** 队伍最近一次受击的世界时间，单位为秒。 */
+	double LastPartyThreatSeconds = 0.00;
+
+	/** 缓存当前角色身上的依赖组件。 */
+	void CacheOwnerComponents();
+
+	/** 确保效果计算流程已经创建。 */
+	void EnsureDamageCalculationFlow();
+
+	/** 从技能词条构建待处理的基础效果包。 */
+	void BuildEffectPackagesFromSkillEntries(ULxSkill* SourceSkill, const TArray<FLxSkillEntryPackage>& InSkillEntryPackages,
+		TArray<FLxEffectPackage>& OutEffectPackages, bool bPersistentEffect,
+		ALxSkillUnitActor* PersistentSourceSkillUnit) const;
+
+	/** 将最终承伤结果应用到当前角色属性。 */
+	void ApplyDamageReceiveResultToTarget(const FLxDamageReceiveResult& InDamageReceiveResult);
+
+	UPROPERTY()
+	TObjectPtr<ULxCharacterDataTransferComponent> DataTransferComponent = nullptr;
+};

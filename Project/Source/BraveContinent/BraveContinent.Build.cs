@@ -7,6 +7,11 @@ public class BraveContinent : ModuleRules
 	public BraveContinent(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore" });
+		PublicIncludePaths.Add(ModuleDirectory);
+		// 仅编辑器预览需要读取关卡透视视口，打包后的草甸直接跟随玩家。
+		if (Target.bBuildEditor)
+			PrivateDependencyModuleNames.Add("UnrealEd");
+		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "UMG", "DeveloperSettings", "AIModule" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore", "NavigationSystem", "MassCore", "MassEntity", "LxARPG", "Landscape", "Niagara" });
 	}
 }

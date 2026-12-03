@@ -1,0 +1,29 @@
+#pragma once
+
+// 技能单元Actor类型聚合头文件。
+// 需要完整技能单元类型定义时包含本文件；只使用某个类型时可直接包含对应头文件。
+
+#include "LxAreaSkillUnitActor.h"
+#include "LxAttachEffectSkillUnitActor.h"
+#include "LxContinuousAttachEffectSkillUnitActor.h"
+#include "LxPeriodicAttachEffectSkillUnitActor.h"
+#include "LxAuraEffectSkillUnitActor.h"
+#include "LxContinuousAuraEffectSkillUnitActor.h"
+#include "LxPeriodicAuraEffectSkillUnitActor.h"
+#include "LxBarrierSkillUnitActor.h"
+#include "LxContinuousRaySkillUnitActor.h"
+#include "LxDurationAreaSkillUnitActor.h"
+#include "LxGroundBounceProjectileSkillUnitActor.h"
+#include "LxLobProjectileSkillUnitActor.h"
+#include "LxMarkerSkillUnitActor.h"
+#include "LxMeleeSkillUnitActor.h"
+#include "LxDirectHitAreaSkillUnitActor.h"
+#include "LxScalingAreaSkillUnitActor.h"
+#include "LxProjectileSkillUnitActor.h"
+#include "LxRaySkillUnitActor.h"
+#include "LxSingleRaySkillUnitActor.h"
+#include "LxSkillUnitActor.h"
+#include "LxSpawnEntitySkillUnitActor.h"
+#include "LxStraightProjectileSkillUnitActor.h"
+#include "LxSummonCreatureSkillUnitActor.h"
+#include "LxTriggerSkillUnitActor.h"

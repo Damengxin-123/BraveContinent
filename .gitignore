@@ -19,3 +19,4 @@ Saved/
 .DS_Store
 Thumbs.db
 *.log
+/LoginServer/build/
