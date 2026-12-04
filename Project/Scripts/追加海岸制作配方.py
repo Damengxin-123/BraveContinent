@@ -56,7 +56,7 @@ for tier, prefix in enumerate(('海风', '琥珀', '星耀')):
         equipment[name] = recipe(f'物品.装备.{slot}.{name}', material, units, gold)
     potion = ('海盐药露', '琥珀药露', '星砂药露')[tier]
     supplies[potion] = recipe('物品.消耗品.药剂.生命药剂.' + potion, material, 1, (4, 7, 12)[tier], 2)
-supplies['箭矢'] = recipe('物品.消耗品.箭矢', '潮纹石', 1, 2, 16)
+supplies['箭矢'] = recipe('物品.材料.箭矢', '潮纹石', 1, 2, 16)
 results = {
     '代工打造': extend('代工打造', equipment,
                    '城郊的潮纹石适合打海风装备。去南坡林地和狼脊高地时，带回林心琥珀和星砂晶，我能帮你换上更好的武器和护甲。'),

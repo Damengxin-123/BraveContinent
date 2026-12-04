@@ -432,6 +432,9 @@ ELxInstantInstructionResult ULxInstantCombatRuntime::UpdateInstruction(const FLx
 	case ELxInstantCommand::PatrolSpawn:
 	case ELxInstantCommand::ReturnToSpawn:
 	{
+		if (Actor->GetFieldEncounter().bRiftEmpowered &&
+			(Node.Command == ELxInstantCommand::FleePoint || Node.Command == ELxInstantCommand::FleeAway))
+			return Result::Failed;
 		const bool bApproach = Node.Command == ELxInstantCommand::Approach;
 		if (bApproach && !bHasTarget) return Result::Failed;
 		if (bApproach && Distance <= Range) return Result::Completed;

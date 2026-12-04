@@ -57,6 +57,8 @@ public:
 	/** 获取用于存档精确查询的刷怪点标签。 */
 	UFUNCTION(BlueprintPure, Category="刷怪点", meta=(DisplayName="获取刷怪点ID"))
 	FGameplayTag GetSpawnPointId() const { return SpawnPointId; }
+	/** 读取此营地赋予普通怪和首领的专属职业。 */
+	FGameplayTag GetFieldProfession() const;
 	/** 获取用于巡逻和逃跑的中心位置。 */
 	UFUNCTION(BlueprintPure, Category="刷怪点", meta=(DisplayName="获取刷怪点中心"))
 	FVector GetWorldCenter() const { return GetActorLocation(); }

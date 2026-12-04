@@ -1,4 +1,5 @@
 #include "LxCharacterProfessionComponent.h"
+#include "LxARPG/LxSource/Player/Characters/LxAICharacter.h"
 #include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkillBackpackComponent.h"
 #include "Net/UnrealNetwork.h"
 
@@ -324,6 +325,7 @@ void ULxCharacterProfessionModule::CacheProfessionDefinitions()
 	for (ULxProfessionTreeDefinition* Definition : Tree->Professions)
 	{
 		if (!Definition || !Definition->ProfessionID.IsValid()) continue;
+		if (Definition->ProfessionID.ToString().StartsWith(TEXT("职业.怪物.")) && !Cast<ALxAICharacter>(GetOwner())) continue;
 		auto* View = NewObject<ULxProfessionDefinition>(this);
 		View->InitializeFromTree(Definition);
 		ProfessionDefinitionMap.Add(Definition->ProfessionID, View);

@@ -1,4 +1,5 @@
 #include "LxAICharacter.h"
+#include "LxARPG/LxSource/Model/Profession/Logic/LxCharacterProfessionComponent.h"
 #include "LxPlayerCharacter.h"
 #include "LxDefenseTowerCharacter.h"
 #include "LxTrainingDummyCharacter.h"
@@ -305,6 +306,11 @@ void ALxAICharacter::RefreshMonsterBehaviorWidget()
 				{
 					const TCHAR* Rank = FieldEncounter.bBoss ? TEXT(" 首领") : FieldEncounter.bElite ? TEXT(" 头目") : TEXT("");
 					FString Title = FString::Printf(TEXT("%d级%s"), FieldEncounter.Level, Rank);
+					if (const auto* Point = GetSpawnPoint())
+					{
+						const FGameplayTag Profession = Point->GetFieldProfession();
+						if (Profession.IsValid()) Title = Profession.GetTagLeafName().ToString() + TEXT(" ") + Title;
+					}
 					if (!Action.IsEmpty()) Title += TEXT(" ") + Action.ToString();
 					Widget->SetBehaviorText(FText::FromString(Title));
 				}
@@ -590,6 +596,12 @@ void ALxAICharacter::InitialCharacterInformation()
 	const bool bFirstInitialization = !IsInitialized;
 	Super::InitialCharacterInformation();
 	RefreshPartyRange();
+	if (bFirstInitialization && HasAuthority() && SpawnPoint.IsValid() && FieldEncounter.Level > 0)
+	{
+		const FGameplayTag Profession = SpawnPoint->GetFieldProfession();
+		if (auto* Module = GetCharacterProfessionComponent(); Module && Profession.IsValid())
+			Module->GrantProfession(Profession, FieldEncounter.Level, false);
+	}
 	if (bFirstInitialization && HasAuthority() && !InitialEquipment.IsEmpty())
 	{
 		if (ULxCharacterEquipmentModule* Equipment = GetCharacterEquipmentComponent())

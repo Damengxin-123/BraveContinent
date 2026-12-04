@@ -39,6 +39,8 @@ public:
     void EndBasicAttack();
     /** 主手是否装备猎弓。 */
     bool HasBow() const;
+    /** 弓弦是否正在蓄力，包含刚按下尚无拉弦幅度的时刻。 */
+    bool IsDrawingBow() const { return BowStart >= 0.00; }
     /** 读取当前拉弦进度，零为空弦，一为满弦。 */
     UFUNCTION(BlueprintPure, Category="装备|弓箭", meta=(DisplayName="拉弦幅度"))
     float GetBowDraw() const;
@@ -114,6 +116,14 @@ private:
     /** 可复用的上下两段弓弦。 */
     UPROPERTY(Transient)
     TArray<TObjectPtr<UStaticMeshComponent>> BowStrings;
+    /** 蓄力时复用的箭矢模型。 */
+    UPROPERTY(Transient)
+    TObjectPtr<UStaticMeshComponent> NockedArrow;
+    /** 魔力箭使用的发光材质。 */
+    UPROPERTY()
+    TObjectPtr<UMaterialInterface> MagicArrowMaterial;
+    /** 获取当前模型上的两个弦端。 */
+    bool GetBowTips(FVector& Upper, FVector& Lower) const;
     /** 更新弓梢到搭箭点的两段弓弦。 */
     void UpdateBowStrings();
     /** 当前拉弦的本地起点，由服务器广播开始与结束。 */
@@ -130,15 +140,15 @@ private:
     void ServerMagicArrow(bool bPressed);
     /** 同步各端的手部动作与弓弦。 */
     UFUNCTION(NetMulticast, Reliable)
-    void MulticastBowDraw(bool bDrawing);
+    void MulticastBowDraw(bool bDrawing, bool bMagic);
     /** 校验动作与资源，在松手时发射。 */
-    void HandleBowInput(bool bPressed, bool bMagic);
+    void HandleBowInput(bool bPressed, bool bMagic, FVector BowDirection = FVector::ZeroVector);
     /** 服务端验证拥有的装备和技能后开始攻击。 */
     UFUNCTION(Server, Reliable)
     void ServerAttack(FGameplayTag Skill);
     /** 同步普攻按下与松开，只有按下时读取招式标签。 */
     UFUNCTION(Server, Reliable)
-    void ServerSetBasicAttackHeld(bool bPressed, FGameplayTag Skill);
+    void ServerSetBasicAttackHeld(bool bPressed, FGameplayTag Skill, FVector_NetQuantizeNormal BowDirection);
     /** 检查本地是否有可用普攻，并保留武器攻击的预测朝向。 */
     bool PrepareBasicAttack(FGameplayTag Skill);
     /** 在动画和战斗占用释放后，按当前输入启动下一招。 */

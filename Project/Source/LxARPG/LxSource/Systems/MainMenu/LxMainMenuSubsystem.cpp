@@ -240,6 +240,7 @@ void ULxMainMenuSubsystem::CreateMenuWidget(UWorld* World)
 	Controller->bAutoManageActiveCameraTarget = false;
 	Controller->bShowMouseCursor = true;
 	FInputModeUIOnly Input;
+	Widget->SetIsFocusable(true);
 	Input.SetWidgetToFocus(Widget->TakeWidget());
 	Input.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 	Controller->SetInputMode(Input);
@@ -266,6 +267,7 @@ void ULxMainMenuSubsystem::CreateLoginWidget(APlayerController* Controller)
 	LoginWidget->AddToViewport(1000);
 	Controller->bShowMouseCursor = true;
 	FInputModeUIOnly Input;
+	LoginWidget->SetIsFocusable(true);
 	Input.SetWidgetToFocus(LoginWidget->TakeWidget());
 	Input.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 	Controller->SetInputMode(Input);

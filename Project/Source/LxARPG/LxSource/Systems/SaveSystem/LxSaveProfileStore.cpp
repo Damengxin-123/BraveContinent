@@ -2,6 +2,7 @@
 
 #include "Kismet/GameplayStatics.h"
 #include "JsonObjectConverter.h"
+#include "UObject/UnrealType.h"
 #include "LxGameSaveData.h"
 #include "LxSaveFile.h"
 #include "LxSaveCompaction.h"
@@ -10,6 +11,20 @@
 
 namespace
 {
+	/** 在账号 JSON 导入阶段应用已注册的标签改名，与二进制存档回读使用同一身份。 */
+	bool ImportRedirectedTag(const TSharedPtr<FJsonValue>& Json, FProperty* Property, void* Value)
+	{
+		const FStructProperty* Struct = CastField<FStructProperty>(Property);
+		if (!Struct || Struct->Struct != FGameplayTag::StaticStruct() || !Json || Json->Type != EJson::Object) return false;
+		FString Name;
+		if (!Json->AsObject()->TryGetStringField(TEXT("tagName"), Name)) return false;
+		const FName OldName(*Name);
+		const FGameplayTag Current = FGameplayTag::RequestGameplayTag(OldName, false);
+		if (!Current.IsValid() || Current.GetTagName() == OldName) return false;
+		*static_cast<FGameplayTag*>(Value) = Current;
+		return true;
+	}
+
 	/** 按独立档案 ID 查询目录项。 */
 	const FLxSaveProfile* FindProfile(const TArray<FLxSaveProfile>& Entries, const FGuid& ID)
 	{
@@ -168,9 +183,10 @@ bool ULxSaveProfileStore::RewriteSnapshots()
 bool ULxSaveProfileStore::ImportCharacterArchive(const FString& Json)
 {
 	if (!Catalog || ArchiveWriter.IsBound()) return false;
+	const auto ImportTag = FJsonObjectConverter::CustomImportCallback::CreateStatic(&ImportRedirectedTag);
 	FLxAccountCharacterArchive Archive;
 	// 新账号的零版本可以返回空内容，已有账号即使删除了所有角色也有格式化快照。
-	if ((!Json.IsEmpty() && !FJsonObjectConverter::JsonObjectStringToUStruct(Json, &Archive, 0, CPF_Transient))
+	if ((!Json.IsEmpty() && !FJsonObjectConverter::JsonObjectStringToUStruct(Json, &Archive, 0, CPF_Transient, false, nullptr, &ImportTag))
 		|| Archive.Version != 1)
 	{
 		LastError = TEXT("服务器角色存档格式无效。");

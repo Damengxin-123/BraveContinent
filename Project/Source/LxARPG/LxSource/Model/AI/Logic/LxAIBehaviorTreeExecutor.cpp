@@ -203,6 +203,10 @@ ULxAIBehaviorTreeExecutor::ELeafResult ULxAIBehaviorTreeExecutor::TickLeaf(
 {
 	ULxCharacterBehaviorControlComponent* Behavior = Character->GetCharacterBehaviorControlComponent();
 	if (!Behavior) return ELeafResult::Failed;
+	if (Character->GetFieldEncounter().bRiftEmpowered &&
+		(InNode.Action == ELxAIBehaviorAction::PointFlee || InNode.Action == ELxAIBehaviorAction::SpawnPointFlee ||
+		 InNode.Action == ELxAIBehaviorAction::RouteFlee || InNode.Action == ELxAIBehaviorAction::RandomFlee))
+		return ELeafResult::Failed;
 	const FVector SelfLocation = Character->GetActorLocation();
 	const float EnemyDistance = FVector::Dist2D(SelfLocation, InEnemyLocation);
 	const bool bFaceEnemy = IsValid(InEnemy) && (InNode.Action == ELxAIBehaviorAction::Alert ||

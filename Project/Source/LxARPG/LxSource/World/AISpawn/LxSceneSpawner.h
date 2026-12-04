@@ -5,6 +5,8 @@
 #include "LxSceneSpawner.generated.h"
 
 class ALxAISpawnPointActor;
+class ALxAICharacter;
+class ALxChestInteractionActor;
 class ACharacter;
 class APawn;
 class ATriggerBox;
@@ -37,6 +39,10 @@ class LXARPG_API ALxSceneSpawner : public ALxSceneMonsterManager
 public:
 	/** 创建可在场景中放置的刷怪调度器。 */
 	ALxSceneSpawner();
+
+	/** 查询本管理器下指定刷怪点的废墟、宝箱与当前存活守卫。 */
+	UFUNCTION(BlueprintPure, Category="场景刷怪|野外营地", meta=(DisplayName="查询复合刷怪点"))
+	bool GetFieldCamp(ALxAISpawnPointActor* Point, AActor*& Building, ALxChestInteractionActor*& Chest, TArray<ALxAICharacter*>& Guards) const;
 
 	/** 查询是否有玩家在城内，供调试及场景表现读取。 */
 	UFUNCTION(BlueprintPure, Category="区域刷怪|城内NPC", meta=(DisplayName="城内NPC是否活动"))

@@ -2,6 +2,8 @@
 #include "LxSource/World/Audio/LxGameplayAudioComponent.h"
 #include "LxWeaponActor.h"
 #include "LxBowArrow.h"
+#include "LxSource/Player/Characters/LxPlayerCharacter.h"
+#include "LxSource/Model/PlayerControl/Logic/LxPlayerAimModule.h"
 #include "Animation/AnimSequence.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
@@ -31,6 +33,8 @@
 #include "LxARPG/LxSource/Model/Tags/LxGameplayTags.h"
 #include "Engine/World.h"
 #include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
+#include "UObject/ConstructorHelpers.h"
 #include "ReferenceSkeleton.h"
 #include "Kismet/GameplayStatics.h"
 #include "LxARPG/LxSource/World/InteractionObjects/LxBreakableComponent.h"
@@ -38,6 +42,8 @@
 
 ULxEquipmentVisualComponent::ULxEquipmentVisualComponent()
 {
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> Glow(TEXT("/Game/项目内容/功能资产/技能资产/战技表现/羽箭/羽箭/Materials/魔力箭辉光"));
+    MagicArrowMaterial = Glow.Object;
     PrimaryComponentTick.bCanEverTick = true;
     PrimaryComponentTick.TickGroup = TG_PostPhysics;
     SetIsReplicatedByDefault(true);
@@ -71,6 +77,8 @@ void ULxEquipmentVisualComponent::EndPlay(const EEndPlayReason::Type Reason)
     PrimaryWeapon = nullptr;
     for (const auto& String : BowStrings) if (IsValid(String.Get())) String->DestroyComponent();
     BowStrings.Reset();
+    if (NockedArrow) NockedArrow->DestroyComponent();
+    NockedArrow = nullptr;
     Super::EndPlay(Reason);
 }
 
@@ -463,6 +471,7 @@ void ULxEquipmentVisualComponent::RefreshEquipment()
         }
     }
     RefreshWeaponStance();
+    Character->GetCharacterAttributeComponent()->RefreshCharacterMovementSpeed();
     if (WeaponBox || ShieldBox)
         Character->GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 }
@@ -477,13 +486,23 @@ bool ULxEquipmentVisualComponent::Attack(FGameplayTag Skill)
 bool ULxEquipmentVisualComponent::BeginBasicAttack(FGameplayTag Skill)
 {
     if (!PrepareBasicAttack(Skill)) return false;
-    ServerSetBasicAttackHeld(true, Skill);
+    ServerSetBasicAttackHeld(true, Skill, FVector::ZeroVector);
     return true;
 }
 
 void ULxEquipmentVisualComponent::EndBasicAttack()
 {
-    ServerSetBasicAttackHeld(false, FGameplayTag());
+    FVector Direction = FVector::ZeroVector;
+    const auto* Player = Cast<ALxPlayerCharacter>(Character);
+    if (HasBow() && Player && Player->IsLocallyControlled())
+    {
+        const auto* Aim = Player->GetPlayerAimComponent();
+        const auto* Point = GetWeaponReleasePoint();
+        FLxPlayerAimResult Result;
+        if (Point && Aim && Aim->IsAiming() && Aim->CalculateAimResult(Result))
+            Direction = (Result.AimLocation - Point->GetComponentLocation()).GetSafeNormal();
+    }
+    ServerSetBasicAttackHeld(false, FGameplayTag(), Direction);
 }
 
 bool ULxEquipmentVisualComponent::PrepareBasicAttack(FGameplayTag Skill)
@@ -500,11 +519,11 @@ void ULxEquipmentVisualComponent::ServerAttack_Implementation(FGameplayTag Skill
     TryStartBasicAttack(Skill);
 }
 
-void ULxEquipmentVisualComponent::ServerSetBasicAttackHeld_Implementation(bool bPressed, FGameplayTag Skill)
+void ULxEquipmentVisualComponent::ServerSetBasicAttackHeld_Implementation(bool bPressed, FGameplayTag Skill, FVector_NetQuantizeNormal BowDirection)
 {
     if (HasBow() && !Skill.IsValid())
     {
-        HandleBowInput(bPressed, false);
+        HandleBowInput(bPressed, false, BowDirection);
         return;
     }
     if (bBasicAttackHeld == bPressed) return;
@@ -586,22 +605,58 @@ float ULxEquipmentVisualComponent::GetBowDraw() const
     return BowStart < 0.00 ? 0.00f : FMath::Clamp(float((GetWorld()->GetTimeSeconds() - BowStart) / 1.20), 0.00f, 1.00f);
 }
 
+bool ULxEquipmentVisualComponent::GetBowTips(FVector& Upper, FVector& Lower) const
+{
+    static const FName UpperSocket(TEXT("上弦固定点"));
+    static const FName LowerSocket(TEXT("下弦固定点"));
+    const auto* Mesh = GetSlotMesh(0);
+    if (!HasBow() || !IsValid(Mesh) || !Mesh->DoesSocketExist(UpperSocket) || !Mesh->DoesSocketExist(LowerSocket)) return false;
+    Upper = Mesh->GetSocketLocation(UpperSocket);
+    Lower = Mesh->GetSocketLocation(LowerSocket);
+    return true;
+}
+
 bool ULxEquipmentVisualComponent::GetBowNock(FVector& Position) const
 {
-    const auto* Mesh = GetSlotMesh(0);
-    if (BowStart < 0.00 || !Mesh || !Mesh->GetStaticMesh() || !Character) return false;
-    const FVector Center = Mesh->GetComponentTransform().TransformPosition(Mesh->GetStaticMesh()->GetBoundingBox().GetCenter());
-    Position = Center - Character->GetBaseAimRotation().Vector() * (100.00f * FMath::Lerp(0.08f, 0.48f, GetBowDraw()));
+    FVector Upper, Lower;
+    if (!IsDrawingBow() || !Character || !GetBowTips(Upper, Lower)) return false;
+    Position = (Upper + Lower) * 0.50 - Character->GetBaseAimRotation().Vector() * (40.00 * GetBowDraw());
     return true;
 }
 
 void ULxEquipmentVisualComponent::UpdateBowStrings()
 {
-    FVector Nock;
-    if (!GetBowNock(Nock))
+    FVector Upper, Lower;
+    const bool bShow = Character && GetBowTips(Upper, Lower) && GetSlotMesh(0)->IsVisible();
+    if (NockedArrow) NockedArrow->SetVisibility(bShow && IsDrawingBow());
+    if (!bShow)
     {
         for (const auto& String : BowStrings) if (IsValid(String.Get())) String->SetVisibility(false);
         return;
+    }
+    FVector Nock = (Upper + Lower) * 0.50;
+    if (GetBowNock(Nock))
+    {
+        if (!NockedArrow)
+        {
+            NockedArrow = NewObject<UStaticMeshComponent>(Character);
+            const auto* Arrow = CastChecked<UStaticMeshComponent>(GetDefault<ALxBowArrow>()->GetRootComponent());
+            NockedArrow->SetStaticMesh(Arrow->GetStaticMesh());
+            NockedArrow->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            NockedArrow->SetCanEverAffectNavigation(false);
+            NockedArrow->RegisterComponent();
+        }
+        const UStaticMesh* ArrowMesh = NockedArrow->GetStaticMesh();
+        if (ArrowMesh)
+        {
+            for (int32 Slot = 0; Slot < NockedArrow->GetNumMaterials(); ++Slot)
+            {
+                auto* Material = bMagicDraw && MagicArrowMaterial ? MagicArrowMaterial.Get() : ArrowMesh->GetMaterial(Slot);
+                if (NockedArrow->GetMaterial(Slot) != Material) NockedArrow->SetMaterial(Slot, Material);
+            }
+            const FRotator Aim = Character->GetBaseAimRotation();
+            NockedArrow->SetWorldLocationAndRotation(Nock - Aim.Vector() * ArrowMesh->GetBoundingBox().Min.X, Aim);
+        }
     }
     if (BowStrings.IsEmpty())
     {
@@ -618,15 +673,9 @@ void ULxEquipmentVisualComponent::UpdateBowStrings()
             BowStrings.Add(Segment);
         }
     }
-    const auto* Mesh = GetSlotMesh(0);
-    const FBox Box = Mesh->GetStaticMesh()->GetBoundingBox();
-    const FVector Extent = Box.GetExtent();
-    const int32 Axis = Extent.Z >= FMath::Max(Extent.X, Extent.Y) ? 2 : (Extent.X > Extent.Y ? 0 : 1);
     for (int32 Index = 0; Index < 2; ++Index)
     {
-        FVector Tip = Box.GetCenter();
-        Tip[Axis] = Index == 0 ? Box.Min[Axis] : Box.Max[Axis];
-        Tip = Mesh->GetComponentTransform().TransformPosition(Tip);
+        const FVector Tip = Index == 0 ? Upper : Lower;
         auto* Segment = BowStrings[Index].Get();
         Segment->SetWorldTransform(FTransform(FRotationMatrix::MakeFromZ(Tip-Nock).ToQuat(),
             (Tip+Nock)*0.50, FVector(0.006, 0.006, FVector::Distance(Tip,Nock)/100.00)));
@@ -642,7 +691,7 @@ void ULxEquipmentVisualComponent::SetMagicArrowHeld(bool bPressed)
 void ULxEquipmentVisualComponent::ServerCancelHeldAttack_Implementation()
 {
     bBasicAttackHeld = false;
-    if (BowStart >= 0.00 && !bMagicDraw) MulticastBowDraw(false);
+    if (BowStart >= 0.00 && !bMagicDraw) MulticastBowDraw(false, false);
 }
 
 void ULxEquipmentVisualComponent::ServerMagicArrow_Implementation(bool bPressed)
@@ -650,38 +699,39 @@ void ULxEquipmentVisualComponent::ServerMagicArrow_Implementation(bool bPressed)
     HandleBowInput(bPressed, true);
 }
 
-void ULxEquipmentVisualComponent::MulticastBowDraw_Implementation(bool bDrawing)
+void ULxEquipmentVisualComponent::MulticastBowDraw_Implementation(bool bDrawing, bool bMagic)
 {
+    bMagicDraw = bDrawing && bMagic;
     BowStart = bDrawing ? GetWorld()->GetTimeSeconds() : -1.00;
+    if (Character) Character->GetCharacterAttributeComponent()->RefreshCharacterMovementSpeed();
     RefreshWeaponStance();
 }
 
-void ULxEquipmentVisualComponent::HandleBowInput(bool bPressed, bool bMagic)
+void ULxEquipmentVisualComponent::HandleBowInput(bool bPressed, bool bMagic, FVector BowDirection)
 {
     if (!HasBow() || !Character) return;
     if (bPressed)
     {
         if (BowStart >= 0.00 || !CanStartConsumableAction()) return;
         HeldBasicAttackController = Character->GetController();
-        bMagicDraw = bMagic;
-        MulticastBowDraw(true);
+        MulticastBowDraw(true, bMagic);
         return;
     }
     if (BowStart < 0.00 || bMagicDraw != bMagic) return;
     const float Draw = GetBowDraw();
     const auto* Point = GetWeaponReleasePoint();
-    const FVector Origin = Point ? Point->GetComponentLocation() : Character->GetPawnViewLocation();
-    MulticastBowDraw(false);
-    if (!CanStartConsumableAction() || !HeldBasicAttackController.IsValid()
+    const FVector Origin = Point ? Point->GetComponentLocation() : FVector::ZeroVector;
+    MulticastBowDraw(false, false);
+    if (!Point || !CanStartConsumableAction() || !HeldBasicAttackController.IsValid()
         || HeldBasicAttackController.Get() != Character->GetController()) return;
-    const FVector Direction = Character->GetBaseAimRotation().Vector();
+    const FVector Direction = BowDirection.GetSafeNormal(UE_SMALL_NUMBER, Character->GetBaseAimRotation().Vector());
     const FTransform Transform(Direction.Rotation(), Origin);
     auto* Arrow = GetWorld()->SpawnActorDeferred<ALxBowArrow>(ALxBowArrow::StaticClass(), Transform,
         Character, Character, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
     if (!Arrow) return;
     const bool bPaid = bMagic ? Character->GetCharacterAttributeComponent()->TrySpendSkillMana(8.00f)
         : Character->GetCharacterDataTransferComponent()->RemoveItemListFromBackpack(
-            {FLxItemQuote(FGameplayTag::RequestGameplayTag(TEXT("物品.消耗品.箭矢")), 1)});
+            {FLxItemQuote(FGameplayTag::RequestGameplayTag(TEXT("物品.材料.箭矢")), 1)});
     if (!bPaid) { Arrow->Destroy(); return; }
     Arrow->Configure(Draw, bMagic);
     Arrow->FinishSpawning(Transform);
@@ -769,7 +819,7 @@ void ULxEquipmentVisualComponent::HandleAnimation(const FLxCharacterAnimationEve
 
 void ULxEquipmentVisualComponent::StopAction(bool bCancelHeldAttack)
 {
-    if (BowStart >= 0.00 && Character && Character->HasAuthority()) MulticastBowDraw(false);
+    if (BowStart >= 0.00 && Character && Character->HasAuthority()) MulticastBowDraw(false, false);
     if (bCancelHeldAttack) bBasicAttackHeld = false;
     if (bSideHopFacingRequest)
     {
@@ -846,7 +896,7 @@ void ULxEquipmentVisualComponent::TickComponent(float Delta, ELevelTick Tick, FA
     if (GetNetMode() != NM_DedicatedServer) UpdateBowStrings();
     if (Character && Character->HasAuthority() && BowStart >= 0.00
         && (!CanStartConsumableAction() || !HeldBasicAttackController.IsValid()
-            || HeldBasicAttackController.Get() != Character->GetController())) MulticastBowDraw(false);
+            || HeldBasicAttackController.Get() != Character->GetController())) MulticastBowDraw(false, false);
     if (!Character || !Character->HasAuthority()) return;
     const auto& Signal = Character->GetCharacterAnimationProcessComponent()->GetCurrentActionAnimationSignal();
     if (BodyMotion != ELxCharacterMotionType::None)

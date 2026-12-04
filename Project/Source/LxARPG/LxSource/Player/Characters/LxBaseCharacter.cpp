@@ -35,6 +35,7 @@
 #include "Net/UnrealNetwork.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/WidgetComponent.h"
+#include "Components/TextBlock.h"
 #include "GameFramework/PlayerController.h"
 
 ALxBaseCharacter::ALxBaseCharacter()
@@ -391,6 +392,19 @@ void ALxBaseCharacter::InitializeNpcNameplate()
 			NpcNameplate->SetWidget(Content);
 			NpcNameplate->SetVisibility(true);
 			break;
+		}
+	}
+	// 场景岗位名同时用于蓝图名牌和直接配置在公共组件上的居民名牌。
+	if (!SceneNamingOverride.IsEmpty())
+	{
+		NpcNameplate->InitWidget();
+		if (UUserWidget* Content = NpcNameplate->GetUserWidgetObject())
+		{
+			if (UTextBlock* Label = Cast<UTextBlock>(Content->GetWidgetFromName(TEXT("标签文字"))))
+			{
+				Label->SetText(SceneNamingOverride);
+				NpcNameplate->SetVisibility(true);
+			}
 		}
 	}
 }

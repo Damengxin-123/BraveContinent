@@ -32,7 +32,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogCrowdScaleExperiment, Log, All);
 namespace
 {
 	// 米转为 UE 的厘米坐标，仅用于与世界变换或距离查询交互。
-	constexpr double CmPerM = 100.00;
+	constexpr double CrowdCentimetersPerMeter = 100.00;
 	// 两组均为预热三秒、采样十二秒。
 	constexpr double WarmupS = 3.00;
 	constexpr double CaptureS = 12.00;
@@ -76,14 +76,14 @@ namespace
 	FVector GridPoint(int32 Index, int32 Columns, int32 Rows, float SpacingM)
 	{
 		return FVector(Index % Columns - (Columns - 1) * 0.50,
-			Index / Columns - (Rows - 1) * 0.50, 0.0) * (SpacingM * CmPerM);
+			Index / Columns - (Rows - 1) * 0.50, 0.0) * (SpacingM * CrowdCentimetersPerMeter);
 	}
 
 	/** 把固定圆形路线上的相位转成位置和切线朝向。 */
 	void EvaluateRoute(const FCrowdExperimentRoute& Route, FCrowdExperimentPose& Pose)
 	{
 		const FVector Direction(FMath::Cos(Route.Angle), FMath::Sin(Route.Angle), 0.0);
-		Pose.Position = Route.Center + Direction * (Route.RadiusM * CmPerM);
+		Pose.Position = Route.Center + Direction * (Route.RadiusM * CrowdCentimetersPerMeter);
 		const double Tangent = Route.Angle + (Route.AngularSpeed > 0.0 ? UE_HALF_PI : -UE_HALF_PI);
 		Pose.Yaw = FMath::RadiansToDegrees(Tangent);
 	}
@@ -131,7 +131,7 @@ ACrowdScaleExperiment::ACrowdScaleExperiment()
 	Overview = CreateDefaultSubobject<UCameraComponent>(TEXT("Overview"));
 	Overview->SetupAttachment(RootComponent);
 	Overview->SetFieldOfView(58.00f);
-	Overview->SetRelativeLocation(FVector(0.00, -90.00, 125.00) * CmPerM);
+	Overview->SetRelativeLocation(FVector(0.00, -90.00, 125.00) * CrowdCentimetersPerMeter);
 	Overview->SetRelativeRotation((-Overview->GetRelativeLocation()).Rotation());
 }
 
@@ -155,9 +155,9 @@ void ACrowdScaleExperiment::BeginPlay()
 	if (bUseFarRepresentation)
 	{
 		const double FarDistanceM = bMonsters ? FarMonsterDistanceM : FarPedestrianDistanceM;
-		FarInitialDistanceSq = FMath::Square(FarDistanceM * CmPerM);
-		FarExitDistanceSq = FMath::Square(FMath::Max(0.0, FarDistanceM - FarHysteresisM) * CmPerM);
-		FarEnterDistanceSq = FMath::Square((FarDistanceM + FarHysteresisM) * CmPerM);
+		FarInitialDistanceSq = FMath::Square(FarDistanceM * CrowdCentimetersPerMeter);
+		FarExitDistanceSq = FMath::Square(FMath::Max(0.0, FarDistanceM - FarHysteresisM) * CrowdCentimetersPerMeter);
+		FarEnterDistanceSq = FMath::Square((FarDistanceM + FarHysteresisM) * CrowdCentimetersPerMeter);
 		FarPedestrianInstances->SetNumCustomDataFloats(bMonsters ? 2 : 1);
 		FarPedestrianInstances->SetStaticMesh(FarMesh);
 	}
@@ -288,7 +288,7 @@ bool ACrowdScaleExperiment::SpawnTargets()
 	for (int32 Index = 0; Index < TargetCount; ++Index)
 	{
 		const FVector Position = GetActorLocation() + GridPoint(Index, Columns, Rows, SpacingM)
-			+ FVector(0.0, 0.0, 0.55 * CmPerM);
+			+ FVector(0.0, 0.0, 0.55 * CrowdCentimetersPerMeter);
 		ACrowdExperimentTarget* Target = GetWorld()->SpawnActor<ACrowdExperimentTarget>(Position, FRotator::ZeroRotator);
 		if (!Target)
 		{
@@ -306,7 +306,7 @@ bool ACrowdScaleExperiment::PreparePedestrianPaths()
 	for (const AActor* PathActor : PedestrianPathActors)
 	{
 		USplineComponent* Path = IsValid(PathActor) ? PathActor->FindComponentByClass<USplineComponent>() : nullptr;
-		if (Path && Path->GetSplineLength() > CmPerM)
+		if (Path && Path->GetSplineLength() > CrowdCentimetersPerMeter)
 		{
 			LengthCm += Path->GetSplineLength();
 			PedestrianPaths.Add(Path);
@@ -380,7 +380,7 @@ bool ACrowdScaleExperiment::SpawnPopulation(FMassEntityManager& Manager)
 			const FVector Offset(FMath::Cos(Angle), FMath::Sin(Angle), 0.0);
 			const float SpawnRadiusM = bInteractivePreview ? Random.FRandRange(3.05f, 4.10f) : Random.FRandRange(5.10f, 6.60f);
 			Pose.Position = GetActorLocation() + GridPoint(Group, Columns, Rows, TargetSpacingM)
-				+ Offset * (SpawnRadiusM * CmPerM);
+				+ Offset * (SpawnRadiusM * CrowdCentimetersPerMeter);
 			Pose.Yaw = (-Offset).Rotation().Yaw;
 			Combat.SearchLeftS = Random.FRandRange(0.00f, SearchS);
 			PlayClip(Pose, IdleClip, Random.FRandRange(0.00f, IdleAnimation->GetPlayLength()));
@@ -531,7 +531,7 @@ void ACrowdScaleExperiment::UpdatePedestrians(FMassExecutionContext& Context, fl
 			{
 				continue;
 			}
-			Route.SplinePhaseCm = FMath::Fmod(Route.SplinePhaseCm + PedestrianSpeedM * CmPerM * DeltaSeconds, PeriodCm);
+			Route.SplinePhaseCm = FMath::Fmod(Route.SplinePhaseCm + PedestrianSpeedM * CrowdCentimetersPerMeter * DeltaSeconds, PeriodCm);
 			EvaluatePedestrianPath(Route, Pose);
 		}
 		else
@@ -539,7 +539,7 @@ void ACrowdScaleExperiment::UpdatePedestrians(FMassExecutionContext& Context, fl
 			Route.Angle = FMath::Fmod(Route.Angle + Route.AngularSpeed * DeltaSeconds, UE_TWO_PI);
 			EvaluateRoute(Route, Pose);
 			MaxRouteErrorM = FMath::Max(MaxRouteErrorM,
-				FMath::Abs(FVector::Dist2D(Pose.Position, Route.Center) / CmPerM - Route.RadiusM));
+				FMath::Abs(FVector::Dist2D(Pose.Position, Route.Center) / CrowdCentimetersPerMeter - Route.RadiusM));
 		}
 		if (!Pose.bMoved && FVector::DistSquared2D(Previous, Pose.Position) > KINDA_SMALL_NUMBER)
 		{
@@ -554,9 +554,9 @@ void ACrowdScaleExperiment::UpdateMonsters(FMassExecutionContext& Context, float
 {
 	const TArrayView<FCrowdExperimentPose> Poses = Context.GetMutableFragmentView<FCrowdExperimentPose>();
 	const TArrayView<FCrowdExperimentCombat> States = Context.GetMutableFragmentView<FCrowdExperimentCombat>();
-	const double RangeSq = FMath::Square(AttackM * CmPerM);
-	const double StopCm = StopM * CmPerM;
-	const double WalkThresholdCm = StopCm + StopToleranceM * CmPerM;
+	const double RangeSq = FMath::Square(AttackM * CrowdCentimetersPerMeter);
+	const double StopCm = StopM * CrowdCentimetersPerMeter;
+	const double WalkThresholdCm = StopCm + StopToleranceM * CrowdCentimetersPerMeter;
 	const float AttackLength = AttackAnimation->GetPlayLength();
 	const float HitTimeS = FMath::Min(0.45f, AttackLength * 0.50f);
 	for (int32 Index = 0; Index < Poses.Num(); ++Index)
@@ -638,7 +638,7 @@ void ACrowdScaleExperiment::UpdateMonsters(FMassExecutionContext& Context, float
 		{
 			Pose.Yaw = ToTarget.Rotation().Yaw;
 		}
-		if (Distance <= AttackM * CmPerM && Combat.CooldownLeftS <= 0.00f)
+		if (Distance <= AttackM * CrowdCentimetersPerMeter && Combat.CooldownLeftS <= 0.00f)
 		{
 			Combat.AttackElapsedS = 0.00f;
 			++AttackCount;
@@ -646,7 +646,7 @@ void ACrowdScaleExperiment::UpdateMonsters(FMassExecutionContext& Context, float
 		}
 		else if (Distance > WalkThresholdCm)
 		{
-			const double Step = FMath::Min(Distance - StopCm, ChaseMPerS * CmPerM * DeltaSeconds);
+			const double Step = FMath::Min(Distance - StopCm, ChaseMPerS * CrowdCentimetersPerMeter * DeltaSeconds);
 			Pose.Position += ToTarget * (Step / Distance);
 			if (!Pose.bMoved && Step > 0.00)
 			{
@@ -667,7 +667,7 @@ void ACrowdScaleExperiment::UpdateMonsters(FMassExecutionContext& Context, float
 int32 ACrowdScaleExperiment::FindNearestTarget(const FVector& Position) const
 {
 	int32 BestTarget = INDEX_NONE;
-	double BestDistanceSq = FMath::Square(SenseM * CmPerM);
+	double BestDistanceSq = FMath::Square(SenseM * CrowdCentimetersPerMeter);
 	for (int32 Index = 0; Index < Targets.Num(); ++Index)
 	{
 		if (!IsTargetAlive(Index))

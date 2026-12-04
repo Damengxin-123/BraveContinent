@@ -6,6 +6,22 @@ FLxFieldEncounter FLxFieldEncounter::Resolve(FGameplayTag SpawnId, const FVector
 {
 	FLxFieldEncounter Result;
 	const FString Id = SpawnId.ToString();
+	if (Id.StartsWith(TEXT("AI.刷怪点.勇者大陆.")))
+	{
+		// 取白石城出生点至大陆北端的行程比例，地形高度不计入距离。
+		const double Progress = FMath::Clamp(FVector::Dist2D(CenterMeters, FVector(-50.00, -525.00, 0.00)) / 24225.00, 0.00, 1.00);
+		// 四处裂隙的地面投影，垂直悬浮高度不影响地面怪物。
+		static const FVector2D Rifts[] = {{449.55, 5174.60}, {1373.12, 9278.23}, {5676.52, 14930.01}, {-1372.22, 18930.38}};
+		for (const FVector2D& Rift : Rifts)
+			Result.bRiftEmpowered |= FVector2D::DistSquared(FVector2D(CenterMeters), Rift) <= FMath::Square(100.00);
+		Result.Level = 1 + FMath::RoundToInt(Progress * 15.00) + (Result.bRiftEmpowered ? 2 : 0);
+		Result.Tier = FMath::Min(3, 1 + (Result.Level - 1) / 4);
+		Result.BossChance = 0.03f + 0.40f * Progress + (Result.bRiftEmpowered ? 0.06f : 0.00f);
+		Result.bBoss = Result.bElite = bIsElite || bIsBoss;
+		if (Result.bBoss) Result.Level += 2;
+		Result.Region = Result.bRiftEmpowered ? TEXT("裂隙废墟") : TEXT("大陆荒野");
+		return Result;
+	}
 	if (Id.StartsWith(TEXT("AI.刷怪点.主关卡.主城岛.")) || Id.StartsWith(TEXT("AI.刷怪点.主关卡.史莱姆")))
 	{
 		// 主城小地图北朝正 X。沿城门南行可逐档深入，不必乘船或传送。
@@ -88,5 +104,6 @@ int32 FLxFieldEncounter::GetExperience() const
 
 FText FLxFieldEncounter::GetRegionTitle() const
 {
+	if (BossChance >= 0.00f) return FText::FromString(FString::Printf(TEXT("%s %d级"), Region, Level));
 	return Tier ? FText::FromString(FString::Printf(TEXT("%s %d至%d级"), Region, Tier * 4 - 3, Tier * 4)) : FText::GetEmpty();
 }

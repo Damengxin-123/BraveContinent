@@ -70,18 +70,13 @@ void ULxPlayerAimModule::HandleInputValue(ELxInputActionID InInputActionID, FLxI
 	if (InInputActionID != AimInputActionID) return;
 
 	auto* Equipment = OwnerPlayerCharacter ? OwnerPlayerCharacter->FindComponentByClass<ULxEquipmentVisualComponent>() : nullptr;
-	if (Equipment && Equipment->HasBow())
-	{
-		Equipment->SetMagicArrowHeld(InValue.m_blValue);
-		return;
-	}
 	if (!InValue.m_blValue)
 	{
 		SetAiming(false);
 		if (bShieldBlockInputActive && Equipment) Equipment->SetBlocking(false);
 		bShieldBlockInputActive = false;
 	}
-	else if (Equipment && Equipment->HasShield())
+	else if (Equipment && Equipment->HasShield() && !Equipment->HasBow())
 	{
 		SetAiming(false);
 		bShieldBlockInputActive = true;
@@ -102,7 +97,7 @@ bool ULxPlayerAimModule::CanEnterAiming() const
 		return false;
 	}
 	const auto* Equipment = Character->FindComponentByClass<ULxEquipmentVisualComponent>();
-	return !Equipment || !Equipment->HasShield();
+	return !Equipment || Equipment->HasBow() || !Equipment->HasShield();
 }
 
 void ULxPlayerAimModule::SetAiming(bool bNewAiming)

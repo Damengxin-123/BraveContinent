@@ -218,6 +218,8 @@ def terrain():
     h = np.asarray(h,dtype="<f4")
     shore_plain(h,coast)
     preserve(h,np.load(OUT/"remapped.npy"))
+    import alpine_relief
+    h = alpine_relief.apply(h)
     # 世界原点平移后，旧洞口只需增加 640 列，洞宽不变。
     cuts = np.loadtxt(OLD/"holes.txt",dtype=int)+[640,0,640,0]
     for high in (True,False):

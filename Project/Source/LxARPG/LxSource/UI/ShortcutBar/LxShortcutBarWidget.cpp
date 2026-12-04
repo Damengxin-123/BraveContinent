@@ -395,6 +395,8 @@ bool ULxShortcutBarWidget::HandleShortcutPressed(ELxInputActionID InInputActionI
 			return true;
 		}
 		return SelectShortcutGrid(ShortcutGrid);
+	case ELxItemType::Material:
+		return SelectShortcutGrid(ShortcutGrid);
 	case ELxItemType::Consumable:
 		return ShortcutGrid->UseItem();
 	default:

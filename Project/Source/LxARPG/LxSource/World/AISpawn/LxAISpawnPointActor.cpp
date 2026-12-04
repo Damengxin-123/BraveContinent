@@ -107,6 +107,13 @@ void ALxAISpawnPointActor::RefreshMarker()
 	}
 }
 
+FGameplayTag ALxAISpawnPointActor::GetFieldProfession() const
+{
+	for (const FName& Tag : Tags)
+		if (Tag.ToString().StartsWith(TEXT("职业.怪物."))) return FGameplayTag::RequestGameplayTag(Tag, false);
+	return {};
+}
+
 void ALxAISpawnPointActor::BeginPlay()
 {
 	Super::BeginPlay();
@@ -256,7 +263,7 @@ void ALxAISpawnPointActor::QueueSpawn()
 
 bool ALxAISpawnPointActor::IsBossPreviewWithoutSave() const
 {
-	if (!BossTree || !GetWorld() || GetWorld()->WorldType != EWorldType::PIE) return false;
+	if ((!BossTree && !SpawnPointId.ToString().StartsWith(TEXT("AI.刷怪点.勇者大陆."))) || !GetWorld() || GetWorld()->WorldType != EWorldType::PIE) return false;
 	const auto* Global = ULxGameInstanceSubsystem::GetInstance(GetWorld());
 	const auto* Manager = Global ? Global->GetSaveManager() : nullptr;
 	return Manager && Manager->IsReadOnly() && !Manager->IsSaveLoaded() && CanSpawnNewMonsters();
@@ -343,10 +350,11 @@ void ALxAISpawnPointActor::ProcessQueuedSpawn()
 		if (MonsterTypes.IsValidIndex(TypeIndex))
 		{
 			const FLxAISpawnMonsterType Type = MonsterTypes[TypeIndex];
-			bool bBoss = LxAISpawnPrivate::IsSpawnableClass(Type.BossCharacterClass)
-				&& (BossTree || FMath::FRand() < LxAISpawnPrivate::Probability(Type.BossUpgradeProbabilityPercent));
 			const auto Field = FLxFieldEncounter::Resolve(SpawnPointId, GetWorldCenter() / 100.00);
-			if (Field.Tier && !BossTree && LxAISpawnPrivate::IsSpawnableClass(Type.BossCharacterClass))
+			const float Chance = Field.BossChance >= 0.00f ? Field.BossChance : LxAISpawnPrivate::Probability(Type.BossUpgradeProbabilityPercent);
+			const bool bCanUpgrade = LxAISpawnPrivate::IsSpawnableClass(Type.BossCharacterClass);
+			bool bBoss = bCanUpgrade && (BossTree || FMath::FRand() < Chance);
+			if (Field.BossChance < 0.00f && Field.Tier && !BossTree && bCanUpgrade)
 			{
 				// 第一片草地不刷头目，其他群体至多一只；固定营地在有空位时优先补头目。
 				const bool bHasElite = GetLivingMonsters().ContainsByPredicate([](const ALxAICharacter* Member)

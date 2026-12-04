@@ -1,4 +1,5 @@
 #include "LxCharacterBehaviorControlComponent.h"
+#include "LxSource/Model/Item/EquipmentVisual/LxEquipmentVisualComponent.h"
 #include "LxARPG/LxSource/Systems/MainMenu/LxMenuPreferences.h"
 
 #include "LxARPG/LxSource/Player/Controllers/LxAIController.h"
@@ -120,9 +121,13 @@ float ULxCharacterBehaviorControlComponent::GetMovementSpeedMultiplier() const
 		|| HasBehaviorState(LxTag_CharacterState_Combat_Charging)
 		|| HasBehaviorState(LxTag_CharacterState_Combat_Sustaining);
 	const bool bAttacking = bAttackMotionActive || HasBehaviorState(LxTag_CharacterState_Combat_Attacking);
-	const float AttackRate = bAttacking ? AttackMovementSpeedMultiplier : 1.00f;
+	const auto* Equipment = OwnerCharacter ? OwnerCharacter->FindComponentByClass<ULxEquipmentVisualComponent>() : nullptr;
+	const bool bBow = Equipment && Equipment->HasBow();
+	const bool bBowHeld = bBow && (Equipment->IsDrawingBow() || HasBehaviorState(LxTag_CharacterState_Combat_Aiming));
+	const bool bBowRelease = bBow && LastActionMotionSignal.MotionType == ELxCharacterMotionType::RangedAttack;
+	const float AttackRate = bAttacking && !bBowRelease ? AttackMovementSpeedMultiplier : 1.00f;
 	// 近战普攻也会占用释放模块，同时命中两种限制时仅取较慢的倍率。
-	return bCasting ? FMath::Min(0.50f, AttackRate) : AttackRate;
+	return (bCasting || bBowHeld) ? FMath::Min(0.50f, AttackRate) : AttackRate;
 }
 
 void ULxCharacterBehaviorControlComponent::OnRep_MovementSpeedMultiplier()
@@ -428,7 +433,8 @@ void ULxCharacterBehaviorControlComponent::RemoveMoveRotationLock()
 
 bool ULxCharacterBehaviorControlComponent::CanRotateByMoveInput() const
 {
-	return !bAttackMotionActive && !HasBehaviorState(LxTag_CharacterState_Combat_Aiming)
+	const auto* Equipment = OwnerCharacter ? OwnerCharacter->FindComponentByClass<ULxEquipmentVisualComponent>() : nullptr;
+	return !(Equipment && Equipment->IsDrawingBow()) && !bAttackMotionActive && !HasBehaviorState(LxTag_CharacterState_Combat_Aiming)
 		&& MoveRotationLockCount <= 0 && !IsFacingControlActive();
 }
 
@@ -561,6 +567,7 @@ ELxCharacterMotionType ULxCharacterBehaviorControlComponent::ResolveGroundMotion
 void ULxCharacterBehaviorControlComponent::SendActionAnimationMotionSignal(
 	const FLxCharacterMotionSignal& InMotionSignal)
 {
+	LastActionMotionSignal = InMotionSignal;
 	const bool bAttackMotion = LxCharacterMotion::IsAttack(InMotionSignal.MotionType);
 	if (bAttackMotionActive != bAttackMotion)
 	{
@@ -575,7 +582,6 @@ void ULxCharacterBehaviorControlComponent::SendActionAnimationMotionSignal(
 	bCombatActionActive = IsCombatStanceMotion(InMotionSignal.MotionType);
 	if (bCombatActionActive) RefreshCombatStance();
 	else if (InMotionSignal.MotionType == ELxCharacterMotionType::Dead) SetCombatStanceActive(false);
-	LastActionMotionSignal = InMotionSignal;
 	OnActionMotionSignalChanged.Broadcast(InMotionSignal);
 }
 
@@ -709,8 +715,9 @@ void ULxCharacterBehaviorControlComponent::UpdateFacingControl(const float Delta
 	if (const auto* Player = Cast<ALxPlayerCharacter>(OwnerCharacter);
 		Player && (Player->GetRestComponent()->IsResting() || Player->GetCompanionComponent()->IsDriving()))
 		return;
+	const auto* Equipment = OwnerCharacter->FindComponentByClass<ULxEquipmentVisualComponent>();
 	const bool bFollowCamera = Cast<APlayerController>(OwnerCharacter->GetController())
-		&& (bAttackMotionActive || HasBehaviorState(LxTag_CharacterState_Combat_Attacking)
+		&& ((Equipment && Equipment->IsDrawingBow()) || bAttackMotionActive || HasBehaviorState(LxTag_CharacterState_Combat_Attacking)
 			|| HasBehaviorState(LxTag_CharacterState_Combat_Aiming));
 	if (bFollowCamera) DesiredFacingDirection = GetAttackFacingDirection();
 	else if (!IsFacingControlActive() || DesiredFacingDirection.IsNearlyZero()) return;
@@ -778,7 +785,8 @@ void ULxCharacterBehaviorControlComponent::SetBehaviorStateActive(const FGamepla
 	{
 		ActiveBehaviorStateTags.RemoveTag(InBehaviorStateTag);
 	}
-	if (InBehaviorStateTag == LxTag_CharacterState_Combat_Attacking
+	if (InBehaviorStateTag == LxTag_CharacterState_Combat_Aiming
+		|| InBehaviorStateTag == LxTag_CharacterState_Combat_Attacking
 		|| InBehaviorStateTag == LxTag_CharacterState_Combat_Casting
 		|| InBehaviorStateTag == LxTag_CharacterState_Combat_Charging
 		|| InBehaviorStateTag == LxTag_CharacterState_Combat_Sustaining)
@@ -839,7 +847,8 @@ void ULxCharacterBehaviorControlComponent::OnRep_ActiveBehaviorStateTags(
 	const FGameplayTagContainer& InOldStateTags)
 {
 	// 攻击和施法状态发生改变时刷新速度。
-	if (InOldStateTags.HasTagExact(LxTag_CharacterState_Combat_Casting) != ActiveBehaviorStateTags.HasTagExact(LxTag_CharacterState_Combat_Casting)
+	if (InOldStateTags.HasTagExact(LxTag_CharacterState_Combat_Aiming) != ActiveBehaviorStateTags.HasTagExact(LxTag_CharacterState_Combat_Aiming)
+		|| InOldStateTags.HasTagExact(LxTag_CharacterState_Combat_Casting) != ActiveBehaviorStateTags.HasTagExact(LxTag_CharacterState_Combat_Casting)
 		|| InOldStateTags.HasTagExact(LxTag_CharacterState_Combat_Charging) != ActiveBehaviorStateTags.HasTagExact(LxTag_CharacterState_Combat_Charging)
 		|| InOldStateTags.HasTagExact(LxTag_CharacterState_Combat_Sustaining) != ActiveBehaviorStateTags.HasTagExact(LxTag_CharacterState_Combat_Sustaining)
 		|| InOldStateTags.HasTagExact(LxTag_CharacterState_Combat_Attacking) != ActiveBehaviorStateTags.HasTagExact(LxTag_CharacterState_Combat_Attacking))

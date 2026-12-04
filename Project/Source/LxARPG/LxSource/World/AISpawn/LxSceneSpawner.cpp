@@ -8,6 +8,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "LxAISpawnPointActor.h"
+#include "LxARPG/LxSource/World/InteractionObjects/LxChestInteractionActor.h"
 #include "LxARPG/LxSource/Player/Characters/LxAICharacter.h"
 #include "LxARPG/LxSource/Player/Controllers/LxAIController.h"
 #include "Net/UnrealNetwork.h"
@@ -157,6 +158,19 @@ void ALxSceneSpawner::ApplyCityActivity()
 	}
 }
 
+bool ALxSceneSpawner::GetFieldCamp(ALxAISpawnPointActor* Point, AActor*& Building, ALxChestInteractionActor*& Chest, TArray<ALxAICharacter*>& Guards) const
+{
+	Building = nullptr;
+	Chest = nullptr;
+	Guards.Reset();
+	if (!IsValid(Point) || Point->GetWorld() != GetWorld() || !Point->bManagedBySceneSpawner ||
+		GetSpawnIsland(*Point) != GetSpawnIsland(*this)) return false;
+	Building = Point->GetAttachParentActor();
+	Chest = Point->BossChest;
+	Guards = Point->GetLivingMonsters();
+	return IsValid(Building) && IsValid(Chest);
+}
+
 void ALxSceneSpawner::UpdateManagedActors(TConstArrayView<const APawn*> Players)
 {
 	UWorld* World = GetWorld();
@@ -183,6 +197,13 @@ void ALxSceneSpawner::UpdateManagedActors(TConstArrayView<const APawn*> Players)
 		const FVector Target = Marker->GetWorldCenter() + FVector(0.00, 0.00, CentimetersPerMeter);
 		const bool bClear = Players.ContainsByPredicate([&](const APawn* Player)
 		{
+			// 进入废墟或走近屋内宝箱也会唤醒守卫，墙体不会阻断整个营地。
+			if (const AActor* Building = Marker->GetAttachParentActor(); Building && IsValid(Marker->BossChest))
+			{
+				const double Distance = FMath::Min(FVector::DistSquared(Player->GetActorLocation(), Building->GetActorLocation()),
+					FVector::DistSquared(Player->GetActorLocation(), Marker->BossChest->GetActorLocation()));
+				if (Distance <= NearbyProtectionSquared) return true;
+			}
 			return FVector::DistSquared(Player->GetActorLocation(), Target) <= ActivationDistanceSquared
 				&& HasClearSight(*Player, Target);
 		});

@@ -1,26 +1,15 @@
-"""独立地图的局部布景与试玩入口。"""
+"""勇者大陆主关卡的港城布景。"""
 import json
 from pathlib import Path
 import unreal as u
 from collections import defaultdict
 
 def setup():
-    """布置港城市民、试玩旅人，补植海湾的小树林。"""
+    """布置港城市民，补植海湾的小树林。"""
     w=u.get_editor_subsystem(u.UnrealEditorSubsystem).get_editor_world()
     assert w.get_path_name()=='/Game/项目内容/关卡/勇者大陆地图.勇者大陆地图'
     a=u.get_editor_subsystem(u.EditorActorSubsystem)
     labels={o.get_actor_label():o for o in a.get_all_level_actors()}
-    cfg=w.get_world_settings()
-    cfg.modify()
-    mode=u.EditorAssetLibrary.load_blueprint_class('/Game/项目内容/测试资产/架构测试/系统/动作试验模式')
-    hero=u.EditorAssetLibrary.load_blueprint_class('/Game/项目内容/测试资产/架构测试/角色/测试旅人')
-    assert mode and hero
-    cfg.set_editor_property('default_game_mode',mode)
-    if '试玩旅人' not in labels:
-        p=a.spawn_actor_from_class(hero,u.Vector(-5000,-52500,722),u.Rotator(yaw=-90))
-        p.set_actor_label('试玩旅人')
-        p.set_folder_path('白石城')
-        p.set_editor_property('tags', ['动作试验玩家'])
     citizen='平民诺兰特/Stylized_NPC_-_Peasant_Nolant__DEMO_/Peasant_Nolant_Free_Version_'
     choices=[('奇幻男女/Models/SKM_StylizedFemale','奇幻男女/Animation/Female/MF_Idle'),
              ('奇幻男女/Models/SKM_StylizedMale','奇幻男女/Animation/Male/MM_Idle'),

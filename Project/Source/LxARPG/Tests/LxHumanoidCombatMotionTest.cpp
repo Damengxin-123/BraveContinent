@@ -301,7 +301,7 @@ bool FLxHumanoidCombatMotionTest::RunTest(const FString& Parameters)
 
     auto* Equipment = Hero->GetCharacterEquipmentComponent();
     const FGameplayTag BowTag = FGameplayTag::RequestGameplayTag(TEXT("物品.装备.猎弓"));
-    const FLxItemQuote ArrowQuote(FGameplayTag::RequestGameplayTag(TEXT("物品.消耗品.箭矢")), 1);
+    const FLxItemQuote ArrowQuote(FGameplayTag::RequestGameplayTag(TEXT("物品.材料.箭矢")), 1);
     auto* Bow = Cast<ULxEquipment>(ULxItemBase::CreateItemObject(Hero, FLxItemQuote(BowTag, 1)));
     if (!TestNotNull(TEXT("加载猎弓"), Bow) || Equipment->GetEquipmentSlots().IsEmpty()) return false;
     ULxItemSlotData* WeaponSlot = Equipment->GetEquipmentSlots()[0];
@@ -311,6 +311,16 @@ bool FLxHumanoidCombatMotionTest::RunTest(const FString& Parameters)
     Actions->BeginBasicAttack();
     Step(80);
     TestEqual(TEXT("长按达到满弦"), Actions->GetBowDraw(), 1.00f);
+    FVector Nock;
+    if (!TestTrue(TEXT("弓梢插槽有效并可计算搭箭点"), Actions->GetBowNock(Nock))) return false;
+    const auto* ArrowTemplate = CastChecked<UStaticMeshComponent>(GetDefault<ALxBowArrow>()->GetRootComponent());
+    TInlineComponentArray<UStaticMeshComponent*> Meshes(Hero);
+    UStaticMeshComponent* HeldArrow = nullptr;
+    for (auto* Mesh : Meshes)
+        if (Mesh->GetStaticMesh() == ArrowTemplate->GetStaticMesh() && Mesh->IsVisible()) HeldArrow = Mesh;
+    if (!TestNotNull(TEXT("满弦显示羽箭"), HeldArrow)) return false;
+    const FVector Tail(HeldArrow->GetStaticMesh()->GetBoundingBox().Min.X, 0.00, 0.00);
+    TestTrue(TEXT("箭尾贴合弦上搭箭点"), HeldArrow->GetComponentTransform().TransformPosition(Tail).Equals(Nock, 0.10));
     Actions->ServerCancelHeldAttack();
     TestFalse(TEXT("取消拉弦未发射"), bool(TActorIterator<ALxBowArrow>(World)));
     Actions->BeginBasicAttack();
@@ -322,6 +332,7 @@ bool FLxHumanoidCombatMotionTest::RunTest(const FString& Parameters)
     Step(100, true);
     Actions->SetMagicArrowHeld(true);
     Step(20);
+    TestTrue(TEXT("魔力箭搭弦时使用专用材质"), HeldArrow->IsVisible() && HeldArrow->GetMaterial(0) != ArrowTemplate->GetMaterial(0));
     Actions->SetMagicArrowHeld(false);
     TestTrue(TEXT("无实体弹药可释放魔力箭"), bool(TActorIterator<ALxBowArrow>(World)));
     Step(120, true);
@@ -479,6 +490,24 @@ bool FLxHumanoidCombatMotionTest::RunTest(const FString& Parameters)
     Aim->HandleInputValue(ELxInputActionID::Aim, FLxInputValue(false));
     Step(50);
     TestFalse(TEXT("持盾松开右键结束格挡"), Animation->GetCurrentActionAnimationSignal().CastId.IsValid());
+    if (!Equip(0, TEXT("物品.装备.猎弓"))) return false;
+    const float BowWalkSpeed = Move->MaxWalkSpeed;
+    Aim->HandleInputValue(ELxInputActionID::Aim, FLxInputValue(true));
+    TestTrue(TEXT("持弓右键仅瞄准并半速移动"), Aim->IsAiming() && !Actions->IsDrawingBow()
+        && FMath::IsNearlyEqual(Move->MaxWalkSpeed, BowWalkSpeed * 0.50f));
+    Actions->BeginBasicAttack();
+    Aim->HandleInputValue(ELxInputActionID::Aim, FLxInputValue(false));
+    ViewController->SetControlRotation(FRotator(0.00, 75.00, 0.00));
+    Step(2, true);
+    TestTrue(TEXT("松开瞄准后仍蓄力、半速且面向视角"), !Aim->IsAiming() && Actions->IsDrawingBow()
+        && FMath::IsNearlyEqual(Move->MaxWalkSpeed, BowWalkSpeed * 0.50f)
+        && FMath::Abs(FMath::FindDeltaAngleDegrees(Hero->GetActorRotation().Yaw, 75.00)) < 1.00);
+    Aim->HandleInputValue(ELxInputActionID::Aim, FLxInputValue(true));
+    Actions->EndBasicAttack();
+    TestTrue(TEXT("松开弓弦后独立保持瞄准和半速"), !Actions->IsDrawingBow() && Aim->IsAiming()
+        && FMath::IsNearlyEqual(Move->MaxWalkSpeed, BowWalkSpeed * 0.50f));
+    Aim->HandleInputValue(ELxInputActionID::Aim, FLxInputValue(false));
+    TestTrue(TEXT("双键松开恢复移速"), FMath::IsNearlyEqual(Move->MaxWalkSpeed, BowWalkSpeed));
     return true;
 }
 #endif
