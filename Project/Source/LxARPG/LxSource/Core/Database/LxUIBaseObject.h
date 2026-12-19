@@ -4,19 +4,19 @@
 
 #include "CoreMinimal.h"
 #include "LxARPG/LxSource/Model/Input/DataType/LxInputReceiveInterface.h"
-#include "Blueprint/UserWidget.h"
+#include "LxScreenWidget.h"
 #include "LxUIBaseObject.generated.h"
 
-class ULxCharacterDataTransferComponent;
+class ULxCharacterDataTransactionComponent;
 class ULxUIManager;
 
 UCLASS()
-class LXARPG_API ULxUIBaseObject : public UUserWidget, public ILxInputReceiveInterface
+class LXARPG_API ULxUIBaseObject : public ULxScreenWidget, public ILxInputReceiveInterface
 {
 	GENERATED_BODY()
 
 public:
-	virtual void UpdateUIComponents(ULxCharacterDataTransferComponent* CharacterDataTransferComponent);
+	virtual void UpdateUIComponents(ULxCharacterDataTransactionComponent* InTransaction);
 	virtual void NativeDestruct() override;
 	/** 普通点击通知所属角色窗口激活，Alt 快捷操作保留原目标顺序。 */
 	virtual FReply NativeOnPreviewMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
@@ -85,8 +85,9 @@ public:
 	UPROPERTY(Transient, BlueprintReadOnly, Category="UI界面|拖动", meta=(DisplayName="是否正在拖动界面"))
 	bool bIsUIDragging = false;
 
-	UPROPERTY()
-	TObjectPtr<ULxCharacterDataTransferComponent> m_pCharacterDataTransferComponent = nullptr;
+	/** 运行期绑定的角色数据事务接口，界面切换角色时重新赋值。 */
+	UPROPERTY(Transient)
+	TObjectPtr<ULxCharacterDataTransactionComponent> CharacterTransaction = nullptr;
 
 private:
 	/** 上一次拖动时记录的鼠标屏幕位置。 */

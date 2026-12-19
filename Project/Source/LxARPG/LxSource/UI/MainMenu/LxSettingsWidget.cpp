@@ -60,6 +60,23 @@ void ULxSettingsWidget::NativeConstruct()
 	if (auto* Button = Cast<UButton>(GetWidgetFromName(TEXT("显示设置")))) Button->OnClicked.AddUniqueDynamic(this, &ThisClass::OpenDisplaySettingsPage);
 	if (auto* Combo = Cast<UComboBoxString>(GetWidgetFromName(TEXT("分辨率选项"))))
 		Combo->OnSelectionChanged.AddUniqueDynamic(this, &ThisClass::HandleResolutionSelected);
+	if (auto* Combo = Cast<UComboBoxString>(GetWidgetFromName(TEXT("DLSS超分辨率选项"))))
+	{
+		Combo->ClearOptions();
+		Combo->AddOption(TEXT("关闭（TSR）"));
+		const bool bAvailable = !IsDesignTime() && ULxMenuPreferences::IsDLSSAvailable();
+		if (bAvailable)
+		{
+			Combo->AddOption(TEXT("DLSS 质量"));
+			Combo->AddOption(TEXT("DLSS 平衡"));
+			Combo->AddOption(TEXT("DLSS 性能"));
+		}
+		Combo->SetIsEnabled(bAvailable);
+		Combo->SetToolTipText(bAvailable
+			? NSLOCTEXT("LxSettings", "DLSSDescription", "使用 NVIDIA DLSS 超分辨率，点击应用后生效")
+			: NSLOCTEXT("LxSettings", "DLSSUnavailable", "当前显卡、驱动或渲染环境不支持 DLSS 超分辨率"));
+		Combo->OnSelectionChanged.AddUniqueDynamic(this, &ThisClass::HandleDLSSSelected);
+	}
 	if (auto* Slider = Cast<USlider>(GetWidgetFromName(TEXT("环境音量滑条"))))
 		Slider->OnValueChanged.AddUniqueDynamic(this, &ThisClass::SetAmbientVolume);
 	if (auto* Slider = Cast<USlider>(GetWidgetFromName(TEXT("技能音量滑条"))))
@@ -85,6 +102,11 @@ void ULxSettingsWidget::CloseUIDisplay()
 
 void ULxSettingsWidget::RefreshSettingsPresentation()
 {
+	if (auto* Combo = Cast<UComboBoxString>(GetWidgetFromName(TEXT("DLSS超分辨率选项"))))
+	{
+		const int32 Index = FMath::Clamp(static_cast<int32>(PendingSettings.DLSSPreset), 0, FMath::Max(0, Combo->GetOptionCount() - 1));
+		if (Combo->GetSelectedIndex() != Index) Combo->SetSelectedIndex(Index);
+	}
 	if (auto* Combo = Cast<UComboBoxString>(GetWidgetFromName(TEXT("分辨率选项"))))
 	{
 		const int32 Index = ResolutionOptions.IndexOfByKey(PendingSettings.ScreenResolution);
@@ -268,6 +290,16 @@ void ULxSettingsWidget::SetScreenResolution(FIntPoint Resolution)
 	NotifySettingsChanged();
 }
 
+void ULxSettingsWidget::HandleDLSSSelected(FString SelectedItem, ESelectInfo::Type SelectionType)
+{
+	if (SelectionType == ESelectInfo::Direct || !bEditing || !ULxMenuPreferences::IsDLSSAvailable()) return;
+	const auto* Combo = Cast<UComboBoxString>(GetWidgetFromName(TEXT("DLSS超分辨率选项")));
+	const int32 Index = Combo ? Combo->FindOptionIndex(SelectedItem) : INDEX_NONE;
+	if (Index < 0 || Index > static_cast<int32>(ELxDLSSPreset::Performance)) return;
+	PendingSettings.DLSSPreset = static_cast<ELxDLSSPreset>(Index);
+	NotifySettingsChanged();
+}
+
 void ULxSettingsWidget::SetQualityLevel(int32 QualityLevel)
 {
 	const int32 ClampedValue = FMath::Clamp(QualityLevel, -1, 4);
@@ -400,6 +432,7 @@ bool ULxSettingsWidget::ApplySettings()
 	Settings->SaveSettings();
 
 	ULxMenuPreferences* Preferences = GetMutableDefault<ULxMenuPreferences>();
+	Preferences->DLSSPreset = PendingSettings.DLSSPreset;
 	Preferences->bShowFrameRate = PendingSettings.bShowFrameRate;
 	Preferences->MasterVolume = PendingSettings.MasterVolume;
 	Preferences->AmbientVolume = PendingSettings.AmbientVolume;
@@ -437,6 +470,7 @@ void ULxSettingsWidget::CancelSettings()
 bool ULxSettingsWidget::HasPendingChanges() const
 {
 	return bEditing && (PendingSettings.QualityLevel != OriginalSettings.QualityLevel
+		|| PendingSettings.DLSSPreset != OriginalSettings.DLSSPreset
 		|| PendingSettings.ScreenResolution != OriginalSettings.ScreenResolution
 		|| PendingSettings.bShowFrameRate != OriginalSettings.bShowFrameRate
 		|| PendingSettings.bVSyncEnabled != OriginalSettings.bVSyncEnabled
@@ -482,6 +516,7 @@ FLxMenuSettingsValues ULxSettingsWidget::ReadCurrentSettings() const
 	}
 
 	const ULxMenuPreferences* Preferences = GetDefault<ULxMenuPreferences>();
+	Values.DLSSPreset = IsDesignTime() || ULxMenuPreferences::IsDLSSAvailable() ? Preferences->DLSSPreset : ELxDLSSPreset::Off;
 	Values.MasterVolume = ULxMenuPreferences::ClampVolume(Preferences->MasterVolume);
 	Values.AmbientVolume = ULxMenuPreferences::ClampVolume(Preferences->AmbientVolume);
 	Values.SkillVolume = ULxMenuPreferences::ClampVolume(Preferences->SkillVolume);

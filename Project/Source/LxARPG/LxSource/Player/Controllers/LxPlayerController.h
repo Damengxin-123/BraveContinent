@@ -25,6 +25,7 @@ class ULxPlayerChatComponent;
 class ULxPlayerSystemOperateComponent;
 class ULxWarehouseInteractionComponent;
 class ULxItemTransferInteractionComponent;
+class ULxRegionTravelComponent;
 
 /** 通用物品操作最终结果事件，界面只匹配请求并展示结果，不在回调内修改容器数据。 */
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnLxItemOperationCompleted, const FLxItemOperationResult&);
@@ -52,6 +53,8 @@ public:
 
 
 	ALxPlayerController();
+	/** 获取玩家的跨区预加载和加载界面组件。 */
+	ULxRegionTravelComponent* GetRegionTravelComponent() const { return RegionTravelComponent; }
 	/** 同步拥有者的唯一角色索引和配置身份，地图位置由服务器决定。 */
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	/** 引擎在通知退出前会先移除受控角色，因此在控制器销毁入口先保存下线位置。 */
@@ -79,6 +82,13 @@ public:
 	/** 等待出生时使用服务器确认的位置，避免尚无角色时加载到错误区域。 */
 	virtual void GetStreamingSourceLocationAndRotation(FVector& OutLocation, FRotator& OutRotation) const override;
 
+private:
+	/** 每个玩家独立维护的跨区通行组件。 */
+	UPROPERTY(VisibleDefaultsOnly, Category="世界|跨区加载", meta=(DisplayName="跨区加载组件"))
+	TObjectPtr<ULxRegionTravelComponent> RegionTravelComponent;
+
+public:
+
 	/** 切换游戏内暂停菜单；菜单阶段和其他暂停来源不会被接管。 */
 	UFUNCTION(BlueprintCallable, Category="游戏|暂停菜单", meta=(DisplayName="切换暂停菜单"))
 	bool TogglePauseMenu();
@@ -91,6 +101,8 @@ public:
 	/** 获取暂停菜单，供蓝图扩展与验证。 */
 	UFUNCTION(BlueprintPure, Category="游戏|暂停菜单", meta=(DisplayName="获取暂停菜单"))
 	ULxPauseMenuWidget* GetPauseMenuWidget() const { return PauseMenuWidget; }
+	/** 从当前暂停菜单申请把受控角色移到附近可站立的地面。 */
+	bool RequestUnstuck();
 	
 	/**
 	 * @brief 创建玩家角色。
@@ -133,7 +145,7 @@ public:
 	UFUNCTION(Server, Reliable, Category="职业|网络", meta=(DisplayName="服务端使用职业书"))
 	void ServerReadProfessionBook(int32 BackpackSlotIndex, FGameplayTag ExpectedItem);
 
-	/** 客户端请求使用其背包中的普通消耗品，实际扣除和动作由主机执行。 */
+	/** 客户端请求使用背包中的普通消耗品或次元行囊，由主机执行。 */
 	UFUNCTION(Server, Reliable)
 	void ServerUseBackpackConsumable(int32 BackpackSlotIndex, FGameplayTag ExpectedItem);
 
@@ -199,9 +211,13 @@ public:
 
 	/** 在服务器上执行指定机关功能节点。 */
 	UFUNCTION(Server, Reliable, Category="交互|网络", DisplayName="服务器触发机关")
-	void ServerTriggerMechanism(AActor* MechanismOwner, int32 RuntimeNodeIndex, UPARAM(DisplayName="交互树版本") int32 InteractionTreeRevision);
+	void ServerTriggerMechanism(UPARAM(DisplayName="机关交互组件") class ULxInteractableComponent* Mechanism, int32 RuntimeNodeIndex, UPARAM(DisplayName="交互树版本") int32 InteractionTreeRevision);
 
-	/** 在服务器上执行指定任务功能节点的接取或提交逻辑。 */
+	/** 在任务实际接取或结算成功后，只向操作玩家显示提示。 */
+	UFUNCTION(Client, Reliable, Category="交互|任务", DisplayName="显示任务结算通知")
+	void ClientShowQuestNotice(const FText& Title, const FText& Message);
+
+	/** 按请求时的任务状态重新验证服务器交互。 */
 	UFUNCTION(Server, Reliable, Category="交互|网络", DisplayName="服务器执行任务交互")
 	void ServerExecuteQuestInteraction(AActor* QuestOwner, int32 RuntimeNodeIndex,
 		UPARAM(DisplayName="交互树版本") int32 InteractionTreeRevision, UPARAM(DisplayName="请求时的任务提示") ELxQuestHint ExpectedHint);
@@ -228,6 +244,8 @@ protected:
 	 * 会初始化输入组件、系统操作组件以及本地玩家子系统引用。
 	 */
 	virtual void BeginPlay() override;
+	/** 此视点的临时天气表现载体，随控制器一起释放。 */
+	TWeakObjectPtr<AActor> WeatherViewActor;
 	/** 控制器销毁时解除按键监听并清理暂停状态。 */
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void SetupInputComponent() override;
@@ -311,6 +329,16 @@ private:
 
 	/** 注册只处理当前游戏视口 Esc 的输入预处理器。 */
 	void InitializePauseMenuInput();
+	/** 服务器只从当前受控角色的位置搜索落点。 */
+	UFUNCTION(Server, Reliable, Category="游戏|脱离卡死", meta=(DisplayName="服务器寻找脱困落点"))
+	void ServerRequestUnstuck(APawn* ExpectedPawn);
+	/** 将查找结果回传给发起请求的本地暂停菜单。 */
+	UFUNCTION(Client, Reliable, Category="游戏|脱离卡死", meta=(DisplayName="接收脱困结果"))
+	void ClientFinishUnstuck(bool bSucceeded);
+	/** 等待权威端回复时防止菜单重复发出请求。 */
+	bool bUnstuckRequestPending = false;
+	/** 仅更新实际发出脱困请求的那一次暂停菜单。 */
+	TWeakObjectPtr<ULxPauseMenuWidget> UnstuckRequestMenu;
 	/** 暂停期间置于角色界面上方的蓝图实例。 */
 	UPROPERTY(Transient, VisibleAnywhere, Category="游戏|暂停菜单", meta=(DisplayName="暂停菜单实例"))
 	TObjectPtr<ULxPauseMenuWidget> PauseMenuWidget;

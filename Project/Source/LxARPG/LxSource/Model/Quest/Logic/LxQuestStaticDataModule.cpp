@@ -1,8 +1,18 @@
 #include "LxQuestStaticDataModule.h"
 
 #include "Engine/DataTable.h"
+#include "LxARPG/LxSource/Systems/LxGameInstanceSubsystem.h"
+#include "LxARPG/LxSource/Systems/StaticDataSystem/LxGlobalStaticDataManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogLxQuestStaticData, Log, All);
+
+bool ULxQuestStaticDataModule::IsSeriesDetached(const UWorld* World, const FGameplayTag& QuestSeriesId)
+{
+	const auto* Game = ULxGameInstanceSubsystem::GetInstance(World);
+	const auto* Manager = Game ? Game->GetGlobalStaticDataManager() : nullptr;
+	const auto* Registry = Manager ? Manager->GetQuestStaticDataModule() : nullptr;
+	return Registry && Registry->IsInitialized() && !Registry->ContainsQuestSeries(QuestSeriesId);
+}
 
 void ULxQuestStaticDataModule::Initialize(const UDataTable* InQuestSeriesIndexTable)
 {
@@ -115,6 +125,8 @@ ULxQuestSeriesAsset* ULxQuestStaticDataModule::LoadQuestSeries(const FGameplayTa
 bool ULxQuestStaticDataModule::GetQuestNode(const FGameplayTag& QuestSeriesId, const FGameplayTag& QuestId,
 	FLxQuestNodeDefinition& OutQuestNode)
 {
+	// 已归档的交互节点可保留在原树，轮询时不读盘也不反复输出缺失警告。
+	if (!ContainsQuestSeries(QuestSeriesId)) return false;
 	ULxQuestSeriesAsset* QuestSeriesAsset = LoadQuestSeries(QuestSeriesId);
 	return QuestSeriesAsset && QuestSeriesAsset->GetQuestNode(QuestId, OutQuestNode);
 }

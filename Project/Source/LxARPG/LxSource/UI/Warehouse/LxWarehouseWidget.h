@@ -20,6 +20,11 @@ class LXARPG_API ULxWarehouseWidget : public ULxUIBaseObject, public ILxItemQuic
 {
 	GENERATED_BODY()
 
+private:
+	/** 根据缓存仓库槽位更新列表和所选物品。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
+
 public:
 	/** 返回当前打开的仓库功能节点上下文。 */
 	virtual bool GetQuickItemContainer_Implementation(FLxItemContainerAddress& OutContainer) const override;
@@ -35,6 +40,8 @@ public:
 	UFUNCTION(BlueprintImplementableEvent, Category="仓库UI|物品操作", meta=(DisplayName="仓库物品快捷操作完成"))
 	void OnItemOperationCompleted(const FLxItemOperationResult& Result);
 	virtual void NativeConstruct() override;
+	/** 窗口显示期间适配视口，避免仓库越过背包左边缘。 */
+	virtual void NativeTick(const FGeometry& Geometry, float DeltaSeconds) override;
 	virtual void NativeDestruct() override;
 	/** 统一标题栏关闭时结束窗口拖动，并通过原流程取消仓库交互。 */
 	virtual void CloseUIDisplay() override;

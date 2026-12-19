@@ -55,7 +55,8 @@ ULxSummonBehaviorTree::ULxSummonBehaviorTree()
 bool ULxCompanionBehaviorTree::ValidateConfiguration(FText& Error) const
 {
 	if (!Super::ValidateConfiguration(Error)) return false;
-	if (!FMath::IsFinite(AssistRadiusMeters) || AssistRadiusMeters <= 0.00f ||
+	if (!FMath::IsFinite(GuardRadiusMeters) || GuardRadiusMeters < 1.00f
+		|| !FMath::IsFinite(AssistRadiusMeters) || AssistRadiusMeters <= 0.00f ||
 		!FMath::IsFinite(LeashMeters) || LeashMeters < 1.00f ||
 		!FMath::IsFinite(UnarmedDamage) || UnarmedDamage < 0.00f)
 	{

@@ -6,15 +6,13 @@
 #include "LxPlayerCharacter.generated.h"
 
 class UCameraComponent;
-class ULxItemManufacturingComponent;
+class ULxManagedManufacturingModule;
 class ULxCharacterSaveComponent;
 class ULxInteractableComponent;
 class ULxPlayerInteractionProbeComponent;
-class ULxPlayerAimModule;
 class ULxPlayerControlComponent;
 class ULxPlayerInteractionModule;
 class USpringArmComponent;
-class ULxRestComponent;
 class ULxCompanionComponent;
 
 /** 玩家角色，持有玩家移动、相机和交互管理组件。 */
@@ -24,17 +22,15 @@ class LXARPG_API ALxPlayerCharacter : public ALxBaseCharacter, public ILxInterac
 	GENERATED_BODY()
 
 public:
+
     /** 玩家主动检测交互范围，客户端本地玩家和服务器分别确认。 */
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="组件|玩家操控", meta=(DisplayName="玩家交互探测组件"))
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="组件|玩家操控", meta=(DisplayName="角色交互组件"))
     TObjectPtr<ULxPlayerInteractionProbeComponent> InteractionProbe;
 	/** 创建玩家角色对象，并初始化玩家专属组件。 */
 	ALxPlayerCharacter();
 	/** 获取负责驾驶与骑乘的伙伴组件。 */
 	UFUNCTION(BlueprintPure, Category="角色|伙伴", DisplayName="获取伙伴组件")
 	ULxCompanionComponent* GetCompanionComponent() const { return CompanionComponent; }
-	/** 获取管理座位和时间加速的角色休息组件。 */
-	UFUNCTION(BlueprintPure, Category="角色|休息", meta=(DisplayName="获取休息组件"))
-	ULxRestComponent* GetRestComponent() const { return RestComponent; }
 	/** 在引擎销毁越过世界底界的角色前尝试回到本地图复活点。 */
 	virtual void FellOutOfWorld(const UDamageType& DamageType) override;
 
@@ -47,11 +43,26 @@ public:
 
 	/** 初始化玩家角色专属组件。 */
 	virtual void InitialCharacterInformation() override;
+	/** 妖精的翼姿随飞行状态更新，其余角色沿用原有 Tick。 */
+	virtual void Tick(float DeltaSeconds) override;
 
 	/** 在内容模块关闭前缓存角色数据，再解除存档管理模块注册。 */
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	/** 获取角色在当前区域的野外感知倍率。 */
+	UFUNCTION(BlueprintPure, Category="角色|种族", meta=(DisplayName="获取野外感知倍率"))
+	float GetWildSenseMultiplier() const;
+	/** 判断当前生命值是否已经低于半血。 */
+	bool IsBelowHalfHealth() const;
+	/** 响应实际命中，使用既有临时属性包维护种族充能。 */
+	void RecordAncestryHit(FGameplayTag SkillID);
 	/** 解除操控前退出驾驶和休息。 */
 	virtual void UnPossessed() override;
+	/** 重新被服务端控制器占有时刷新本地订阅。 */
+	virtual void PossessedBy(AController* NewController) override;
+	/** 客户端拿到本地控制权后再注册动作。 */
+	virtual void PawnClientRestart() override;
+	/** 连接角色业务模块和输入源，重复执行不增加监听。 */
+	void RefreshControlBindings();
 	/** 休息或驾驶时忽略网络途中排队的转身请求。 */
 	virtual void ServerSetCharacterRotation_Implementation(FRotator InRotation) override;
 
@@ -65,38 +76,67 @@ public:
 	UFUNCTION(BlueprintCallable, Category="角色|相机", DisplayName="获取跟随相机")
 	UCameraComponent* GetFollowCamera() const { return m_pFollowCamera; }
 
-	UFUNCTION(BlueprintCallable, Category="组件|交互", DisplayName="获取玩家交互组件")
-	ULxPlayerInteractionModule* GetPlayerInteractionComponent() const;
-
-	/** 获取玩家瞄准组件。 */
-	UFUNCTION(BlueprintCallable, Category="组件|瞄准", DisplayName="获取玩家瞄准组件")
-	ULxPlayerAimModule* GetPlayerAimComponent() const;
-
-	/** 获取统一管理玩家移动、瞄准和交互模块的玩家操控组件。 */
-	UFUNCTION(BlueprintCallable, Category="组件|玩家操控", DisplayName="获取玩家操控组件")
+	/** 获取仅发布本地控制输入的组件。 */
+	UFUNCTION(BlueprintCallable, Category="组件|玩家操控", DisplayName="获取玩家控制输入组件")
 	ULxPlayerControlComponent* GetPlayerControlComponent() const { return m_pPlayerControlComponent; }
 
 	virtual void ReceiveInteractableComponent_Implementation(ULxInteractableComponent* InInteractableComponent) override;
 	virtual void RemoveInteractableComponent_Implementation(ULxInteractableComponent* InInteractableComponent) override;
-
-    /** 获取玩家的物品制造组件，装备打造由该组件统一结算。 */
-    UFUNCTION(BlueprintPure, Category="组件|物品制造", DisplayName="获取物品制造组件")
-    ULxItemManufacturingComponent* GetItemManufacturingComponent() const { return ItemManufacturingComponent; }
 
 protected:
 	/** 玩家持有的伙伴组件，驾驶时保留玩家控制器和镜头。 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="角色|伙伴", DisplayName="伙伴组件")
 	TObjectPtr<ULxCompanionComponent> CompanionComponent;
 
-	/** 由玩家角色持有的可复制休息组件。 */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="角色|休息", meta=(DisplayName="休息组件"))
-	TObjectPtr<ULxRestComponent> RestComponent;
     /** 在读档之前建立新角色默认内容；已有存档随后整体恢复，避免重复发放。 */
     virtual void InitializeDefaultGameplayContent() {}
 
-    /** 随玩家创建的物品制造组件。 */
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="组件|物品制造", DisplayName="物品制造组件")
-    TObjectPtr<ULxItemManufacturingComponent> ItemManufacturingComponent;
+    /** 妖精左翼，沿用可玩角色蓝图中的资产引用。 */
+    UPROPERTY(EditDefaultsOnly, Category="种族|外观", meta=(DisplayName="妖精左翼"))
+    TObjectPtr<class UStaticMesh> FairyLeftWingMesh;
+    /** 妖精右翼，沿用可玩角色蓝图中的资产引用。 */
+    UPROPERTY(EditDefaultsOnly, Category="种族|外观", meta=(DisplayName="妖精右翼"))
+    TObjectPtr<UStaticMesh> FairyRightWingMesh;
+    /** 半兽人耳部或兽人狼首的可选模型。 */
+    UPROPERTY(EditDefaultsOnly, Category="种族|外观", meta=(DisplayName="兽裔头部模型"))
+    TObjectPtr<UStaticMesh> BeastHeadMesh;
+    /** 随人形骨盆移动的兽尾。 */
+    UPROPERTY(EditDefaultsOnly, Category="种族|外观", meta=(DisplayName="兽尾模型"))
+    TObjectPtr<UStaticMesh> BeastTailMesh;
+
+private:
+#if WITH_DEV_AUTOMATION_TESTS
+	friend struct FLxCharacterTestAccess;
+#endif
+	friend class ULxCharacterDataTransactionComponent;
+	/** 角色内部交互入口。 */
+	ULxPlayerInteractionModule* GetPlayerInteractionComponent() const;
+	/** 内部制造入口。 */
+	ULxManagedManufacturingModule* GetItemManufacturingComponent() const;
+    /** 配置妖精的小体型和翼面外观。 */
+    void InitializeFairyAppearance();
+    /** 复用现有骨架挂点安装兽裔头部和尾部。 */
+    void InitializeBeastAppearance();
+    /** 清理到期的临时充能效果。 */
+    void ClearAncestryCharge();
+    /** 半兽人的连续命中计数。 */
+    int32 ConsecutiveAncestryHits = 0;
+    /** 最近一次连续命中的游戏时刻。 */
+    double LastAncestryHitTime = -100.00;
+    /** 种族充能效果的到期计时器。 */
+    FTimerHandle AncestryChargeTimer;
+    /** 用于判定城内、城外的场景范围。 */
+    mutable TWeakObjectPtr<class ALxSceneSpawner> AncestrySenseRegion;
+    /** 角色实例的左翼外观。 */
+    UPROPERTY(Transient)
+    TObjectPtr<class UStaticMeshComponent> FairyLeftWing;
+    /** 角色实例的右翼外观。 */
+    UPROPERTY(Transient)
+    TObjectPtr<UStaticMeshComponent> FairyRightWing;
+
+protected:
+
+
 	/** 本次会话的配置身份由新建或加载流程设置，不写入角色蓝图默认值。 */
 	UPROPERTY(Transient, BlueprintReadOnly, Category="角色|存档", DisplayName="角色配置ID")
 	FGameplayTag CharacterConfigID;
@@ -105,8 +145,8 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="角色|存档", DisplayName="玩家存档组件")
 	TObjectPtr<ULxCharacterSaveComponent> CharacterSaveComponent;
 
-	/** 玩家操控组件，统一持有移动输入、瞄准和交互模块。 */
-	UPROPERTY(BlueprintReadOnly, VisibleAnywhere, Category="组件|玩家操控", DisplayName="玩家操控组件")
+	/** 本地玩家输入源，业务由订阅者执行。 */
+	UPROPERTY(BlueprintReadOnly, VisibleAnywhere, Category="组件|玩家操控", DisplayName="玩家控制输入组件")
 	TObjectPtr<ULxPlayerControlComponent> m_pPlayerControlComponent;
 
 	/** 相机弹簧臂组件，用于控制跟随相机距离和旋转继承。 */

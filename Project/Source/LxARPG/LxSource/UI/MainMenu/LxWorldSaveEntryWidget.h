@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxARPG/LxSource/Systems/SaveSystem/LxSaveProfiles.h"
 #include "LxWorldSaveEntryWidget.generated.h"
 
@@ -12,7 +12,7 @@ class ULxMainMenuWidget;
 
 /** 地图存档卡片逻辑；缩略图、字段布局和基础画刷由蓝图子类提供。 */
 UCLASS(Blueprintable, BlueprintType, DisplayName="地图存档条目逻辑")
-class LXARPG_API ULxWorldSaveEntryWidget : public UUserWidget
+class LXARPG_API ULxWorldSaveEntryWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
 public:

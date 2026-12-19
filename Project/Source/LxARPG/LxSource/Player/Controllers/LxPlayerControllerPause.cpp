@@ -15,6 +15,7 @@
 #include "LxARPG/LxSource/UI/MainMenu/LxPauseMenuWidget.h"
 #include "LxARPG/LxSource/UI/Manager/LxUIManager.h"
 #include "LxARPG/LxSource/Model/Input/Logic/LxInputComponent.h"
+#include "LxARPG/LxSource/World/Travel/LxRegionTravelComponent.h"
 
 namespace
 {
@@ -30,7 +31,9 @@ namespace
 		virtual bool HandleKeyDownEvent(FSlateApplication& SlateApp, const FKeyEvent& Event) override
 		{
 			ALxPlayerController* Player = Controller.Get();
-			if (Event.GetKey() != EKeys::Escape || !Player || !Player->IsLocalController() || !Player->GetPawn()) return false;
+			const FKey Key = Event.GetKey();
+            if ((Key != EKeys::Escape && Key != EKeys::M && Key != EKeys::Enter)
+				|| !Player || !Player->IsLocalController() || !Player->GetPawn()) return false;
 			ULxLocalPlayerSubsystem* Local = ULxLocalPlayerSubsystem::GetFromLocalPlayer(Player->GetLocalPlayer());
 			UGameViewportClient* Viewport = Player->GetWorld() ? Player->GetWorld()->GetGameViewport() : nullptr;
 			// 只认可本视口及其游戏控件的焦点，不拦截编辑器其他窗口中的 Esc。
@@ -39,7 +42,27 @@ namespace
 				return Widget.IsValid() && (SlateApp.GetUserFocusedWidget(Event.GetUserIndex()) == Widget
 					|| SlateApp.HasUserFocusedDescendants(Widget.ToSharedRef(), Event.GetUserIndex()));
 			};
-			const bool bInGame = (Viewport && HasFocus(Viewport->GetGameViewportWidget()))
+            const bool bViewportFocused = Viewport && HasFocus(Viewport->GetGameViewportWidget());
+			if (Key == EKeys::Enter)
+			{
+				ULxUIManager* UI = Local ? Local->GetUIManager() : nullptr;
+				// 文本输入及数字输入框自己处理回车提交。
+				const TSharedPtr<SWidget> FocusedWidget = SlateApp.GetUserFocusedWidget(Event.GetUserIndex());
+				if (FocusedWidget && FocusedWidget->GetTypeAsString().Contains(TEXT("EditableText"))) return false;
+				return !Event.IsRepeat() && UI && (bViewportFocused || HasFocus(UI->GetCachedWidget()))
+					&& Local->IsCharacterFeatureAvailable() && !Player->IsPauseMenuOpen()
+					&& !Player->IsAwaitingRespawn() && !UGameplayStatics::IsGamePaused(Player) && UI->BeginChatInput();
+			}
+            if (Key == EKeys::M)
+            {
+                ULxUIManager* UI = Local ? Local->GetUIManager() : nullptr;
+                if (!UI || !Local->IsCharacterFeatureAvailable() || Player->IsPauseMenuOpen()
+                    || Player->IsAwaitingRespawn() || UGameplayStatics::IsGamePaused(Player)) return false;
+                // 聊天框及其他角色界面正在接收键盘输入时，保留原按键行为。
+                if (!bViewportFocused && (!UI->IsWorldMapOpen() || !HasFocus(UI->GetCachedWidget()))) return false;
+                return Event.IsRepeat() || UI->ToggleWorldMap();
+            }
+            const bool bInGame = bViewportFocused
 				|| (Player->GetPauseMenuWidget() && HasFocus(Player->GetPauseMenuWidget()->GetCachedWidget()))
 				|| (Local && Local->GetUIManager() && HasFocus(Local->GetUIManager()->GetCachedWidget()));
 			if (!bInGame) return false;
@@ -69,7 +92,7 @@ void ALxPlayerController::InitializePauseMenuInput()
 
 bool ALxPlayerController::TogglePauseMenu()
 {
-	if (IsAwaitingRespawn()) return true;
+	if (IsAwaitingRespawn() || GetRegionTravelComponent()->IsTravelling()) return true;
 	if (IsPauseMenuOpen())
 	{
 		ResumeFromPauseMenu();
@@ -129,6 +152,7 @@ void ALxPlayerController::ResumeFromPauseMenu()
 
 void ALxPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (WeatherViewActor.IsValid()) WeatherViewActor->Destroy();
 	if (PauseInputProcessor.IsValid() && FSlateApplication::IsInitialized())
 		FSlateApplication::Get().UnregisterInputPreProcessor(PauseInputProcessor);
 	PauseInputProcessor.Reset();

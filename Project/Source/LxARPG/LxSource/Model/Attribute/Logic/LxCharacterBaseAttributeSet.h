@@ -111,6 +111,8 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="角色|属性|战斗", DisplayName="攻击力") FLxRangeAttributeData AttackPower;
 	/** 攻击速度战斗属性。 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="角色|属性|战斗", DisplayName="攻击速度") FLxScalarAttributeData AttackSpeed;
+	/** 施法动画速率倍率，默认 1.00。 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="角色|属性|战斗", DisplayName="施法速度") FLxScalarAttributeData CastSpeed;
 
 	/** 移动速度加成行动属性，数值1表示提高100%。 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="角色|属性|行动", DisplayName="移动速度加成") FLxScalarAttributeData MovementSpeedBonus;

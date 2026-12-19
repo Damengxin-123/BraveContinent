@@ -43,7 +43,7 @@ public:
     /** 所属窗口不由行数据延长生命周期。 */
     TWeakObjectPtr<ULxEquipmentCraftingWidget> OwnerWindow;
     /** 校验当前装备与行快照后提交选择，不执行打造或扣款。 */
-    void TriggerSelection();
+    bool TriggerSelection();
 };
 
 /** 普通词条支持点击高亮，基础词条只读；所有布局由子蓝图提供。 */
@@ -80,6 +80,12 @@ protected:
     UPROPERTY(BlueprintReadOnly, Category="装备打造|词条布局", DisplayName="选中词条底板", meta=(BindWidgetOptional))
     TObjectPtr<UBorder> CraftEntrySelection = nullptr;
 private:
+    /** 调整本行显示的真实词条。 */
+    UFUNCTION()
+    void AdjustRow();
+    /** 移除本行显示的真实词条。 */
+    UFUNCTION()
+    void RemoveRow();
     /** 当前列表绑定的只读快照。 */
     UPROPERTY(Transient, VisibleInstanceOnly, Category="装备打造|运行时", DisplayName="当前词条行数据")
     TObjectPtr<ULxCraftingEntryViewData> EntryData = nullptr;

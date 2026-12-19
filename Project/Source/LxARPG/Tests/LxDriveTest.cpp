@@ -1,5 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "LxARPG/Tests/Support/LxCharacterTestAccess.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "Misc/ScopeExit.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
@@ -10,7 +12,6 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/WorldSettings.h"
 #include "LxSource/Model/AI/DataType/LxInstantCombatTree.h"
-#include "LxSource/Model/BehaviorControl/LxCharacterBehaviorControlComponent.h"
 #include "LxSource/Model/Companion/Logic/LxCompanionComponent.h"
 #include "LxSource/Model/Companion/Logic/LxDriverSeatComponent.h"
 #include "LxSource/Model/PlayerControl/Logic/LxPlayerInteractionModule.h"
@@ -69,8 +70,8 @@ bool FLxDriveTest::RunTest(const FString& Parameters)
     };
     auto* Move = Rider->GetCharacterMovement();
     auto* Companion = Rider->GetCompanionComponent();
-    auto* Interaction = Rider->GetPlayerInteractionComponent();
-    auto* Behavior = Rider->GetCharacterBehaviorControlComponent();
+    auto* Interaction = FLxCharacterTestAccess::Interaction(Rider);
+    auto* Behavior = Rider->FindComponentByClass<ULxCharacterDataTransactionComponent>();
     for (int32 Frame = 0; Frame < 20; ++Frame)
     {
         Step(Move);

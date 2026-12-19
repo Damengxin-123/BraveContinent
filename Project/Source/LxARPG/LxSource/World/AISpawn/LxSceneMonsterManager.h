@@ -17,7 +17,7 @@ protected:
 	ALxSceneMonsterManager();
 	/** 在关卡角色完成初始化后启动管理。 */
 	virtual void BeginPlay() override;
-	/** 停止场景管理定时器。 */
+	/** 停止场景管理调度任务。 */
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	/** 根据当前参与游玩的角色执行一次管理。 */
 	virtual void UpdateManagedActors(TConstArrayView<const APawn*> Players) PURE_VIRTUAL(ALxSceneMonsterManager::UpdateManagedActors, );
@@ -31,6 +31,6 @@ protected:
 private:
 	/** 收集本世界的真人玩家角色并通知具体管理器。 */
 	void UpdateScene();
-	/** 场景管理定时器。 */
-	FTimerHandle SceneUpdateTimer;
+	/** 场景管理调度任务。 */
+	uint64 SceneUpdateTimer = 0;
 };

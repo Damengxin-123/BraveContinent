@@ -69,7 +69,10 @@ private:
     UPROPERTY(Replicated) bool bWild = false;
     UPROPERTY(Replicated) bool bRaiding = false;
     /** 周期巡检、已累计的在线时间、袭击结束时间及塔齐射时间。 */
-    FTimerHandle Timer;
+    uint64 Timer = 0;
+    /** 最近一次巡检的实际游戏秒；跨帧延迟时按时间差累计。 */
+    double LastPollSeconds = 0.00;
+    /** 已累计有效在线时间，单位秒。 */
     double Elapsed = 0.00;
     double Deadline = 0.00;
     double NextShot = 0.00;
@@ -77,10 +80,16 @@ private:
     TArray<FLxHouseAttacker> Attackers;
     /** 检查房主、安全区、生命周期与攻击时机。 */
     void Poll();
-    /** 在地界外生成一波袭击者。 */
-    void BeginWave(ALxPlayerBuilding& House, FVector Center);
+    /** 把一波袭击者的生成请求依次加入世界队列。 */
+    void BeginWave(ALxPlayerBuilding& House, ALxPlayerCharacter& Player, FVector Center);
+    /** 从本波剩余的候选方向中生成至多一只袭击者。 */
+    void SpawnWaveAttacker(ALxPlayerBuilding& House, ALxPlayerCharacter& Player, FVector Center, int32 Start, int32& NextDirection);
     /** 清理存活的袭击怪，死亡处理交给原角色。 */
     void StopWave();
+    /** 本波请求尚未全部执行。 */
+    bool bWaveSpawnPending = false;
+    /** 中止波次时递增，作废该波的剩余创建请求。 */
+    uint32 WaveRevision = 0;
     /** 前往可攻击的建筑，按接触位置踩踏农田。 */
     void Approach(ALxPlayerBuilding& House, FLxHouseAttacker& Unit, double Now);
     /** 每座塔挑选可见袭击者。 */

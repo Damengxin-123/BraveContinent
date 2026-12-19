@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LxMotionProfile.h"
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "LxCharacterAnimationTypes.h"
@@ -9,7 +10,7 @@ class USkeleton;
 class ULxAnimInstanceBase;
 class UAnimSequence;
 
-/** 同一骨架共享的步态、转身和动作图；持械与施法继续使用原有动作通知。 */
+/** 同一骨架共享的动画资产。常用动作只填类型和动画，条件变体与参数均可省略。 */
 UCLASS(BlueprintType, DisplayName="角色动作集")
 class LXARPG_API ULxMotionSet : public UDataAsset
 {
@@ -21,6 +22,24 @@ public:
 	/** 共享动作图。 */
 	UPROPERTY(EditAnywhere, Category="角色动作集|骨骼", meta=(DisplayName="共享动作图"))
 	TSubclassOf<ULxAnimInstanceBase> SharedGraph;
+	/** 简单配置入口，只需选择状态及资源。未填写的动作继续使用下方已有步态和全身动作。 */
+	UPROPERTY(EditAnywhere, Category="角色动作集|常用", meta=(DisplayName="运动类型与动画", AllowedClasses="/Script/Engine.AnimSequence,/Script/Engine.AnimComposite,/Script/Engine.AnimMontage,/Script/Engine.BlendSpace"))
+	TMap<ELxCharacterMotionType, TObjectPtr<UAnimationAsset>> Animations;
+	/** 可选的共享参数资产，空值直接采用系统内置规则。 */
+	UPROPERTY(EditAnywhere, Category="角色动作集|常用", DisplayName="共享规则（可选）")
+	TObjectPtr<ULxMotionRuleSet> Rules;
+	/** 为少数武器或状态设置不同动画。未命中时退回通用配置。 */
+	UPROPERTY(EditAnywhere, AdvancedDisplay, Category="角色动作集|例外", meta=(DisplayName="条件动作", TitleProperty="Motion"))
+	TArray<FLxMotionVariant> Variants;
+	/** 自动按角色身份、职业、装备或技能匹配，按需引用其他动作集。 */
+	UPROPERTY(EditAnywhere, AdvancedDisplay, Category="角色动作集|例外", meta=(DisplayName="动作覆盖", TitleProperty="Match"))
+	TArray<FLxContextMotionSet> Overrides;
+	/** 普通人形默认使用共享动作图中的分层起点。 */
+	UPROPERTY(EditAnywhere, AdvancedDisplay, Category="角色动作集|骨骼", DisplayName="上身分层骨骼（可选）")
+	FName UpperBodyBone;
+	/** 可选的单独动作过渡深度，零使用共享规则。 */
+	UPROPERTY(EditAnywhere, AdvancedDisplay, Category="角色动作集|例外", meta=(DisplayName="过渡层数覆盖", ClampMin="0", ClampMax="8"))
+	int32 OverrideDepth = 0;
 	/** 步行序列。 */
 	UPROPERTY(EditAnywhere, Category="角色动作集|步态", meta=(DisplayName="步行序列"))
 	TObjectPtr<UAnimSequence> Walk;

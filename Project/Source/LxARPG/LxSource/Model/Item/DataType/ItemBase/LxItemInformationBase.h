@@ -22,6 +22,10 @@ struct FLxItemInformationBase : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="物品", DisplayName="物品ID", meta=(Categories="物品"))
 	FGameplayTag ItemIDTag;
 
+	/** 跨物品模板的任务分类，例如不同鱼种均可归入鱼类。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="物品", DisplayName="任务分类", meta=(Categories="物品.分类"))
+	FGameplayTagContainer QuestCategories;
+
 	/** 物品大类，例如装备、消耗品、材料、Buff。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="物品", DisplayName="物品类型")
 	ELxItemType ItemType = ELxItemType::None;

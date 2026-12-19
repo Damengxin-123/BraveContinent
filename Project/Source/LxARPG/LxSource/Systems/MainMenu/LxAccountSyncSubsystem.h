@@ -7,6 +7,7 @@
 #include "LxAccountSyncSubsystem.generated.h"
 
 class ULxGameSaveData;
+struct FLxWorldTimeSaveData;
 class FJsonObject;
 struct FLxItemQuote;
 
@@ -82,6 +83,10 @@ public:
 	bool PrepareHostWorldSave(const FGuid& WorldID, const FGuid& CharacterID, const ULxGameSaveData* Data);
 	/** 结束本轮同步，随后单独保存角色时不会带入旧地图。 */
 	void ClearHostWorldSave();
+	/** 进入房主地图时恢复该账号该地图最后一次完整环境快照。 */
+	bool OpenWorldEnvironment(const FGuid& WorldID, ULxGameSaveData& Data);
+	/** 以本次冻结的环境状态提交保存，可选择等待最终确认。 */
+	bool SubmitWorldEnvironment(const FGuid& WorldID, const FLxWorldTimeSaveData& Time, bool bFinal);
 	/** 提交房主世界的掉落规则，异步返回本次抽中的项目。 */
 	bool RequestWorldReward(const FString& Kind, const FString& Event, const TSharedRef<FJsonObject>& Rules,
 		TFunction<void(bool, TArray<FLxItemQuote>)> Complete);
@@ -135,6 +140,22 @@ private:
 	bool bChangingFriend = false;
 	/** 只在本轮同步地图时存在的服务器查询快照。 */
 	TSharedPtr<FJsonObject> HostWorldSave;
+	/** 当前同步的房主地图。 */
+	FGuid EnvironmentWorld;
+	/** 本次进入地图生成的写入标识。 */
+	FString EnvironmentWriter;
+	/** 打开地图时读到的服务端版本。 */
+	FString EnvironmentRevision;
+	/** 同一地图会话中随提交递增的序号。 */
+	int32 EnvironmentSequence = 0;
+	/** 下次采集环境快照的实际秒数。 */
+	double NextEnvironmentAt = 0.00;
+	/** 已编码、在后续帧交给 HTTP 线程的独立快照。 */
+	FHttpRequestPtr QueuedEnvironment;
+	/** 创建房主地图的环境快照请求。 */
+	FHttpRequestPtr EnvironmentRequest(const FGuid& WorldID, const FString& Verb) const;
+	/** 分开执行周期采集和网络提交。 */
+	void TickEnvironment();
 	/** 处理登录结果并解析账号身份和快照版本。 */
 	void HandleLoginComplete(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnected);
 	/** 推进在线心跳，网络请求保持异步。 */

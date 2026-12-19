@@ -1,13 +1,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "Styling/SlateBrush.h"
 #include "LxProfessionEffectLineWidget.generated.h"
 
 /** 单条职业加成控件，原始词条转换为可读文本，具体布局由蓝图子类维护。 */
 UCLASS(BlueprintType, Blueprintable, DisplayName="职业加成词条控件")
-class LXARPG_API ULxProfessionEffectLineWidget : public UUserWidget
+class LXARPG_API ULxProfessionEffectLineWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
 

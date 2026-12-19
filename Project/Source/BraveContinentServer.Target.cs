@@ -9,6 +9,6 @@ public class BraveContinentServerTarget : TargetRules
 		Type = TargetType.Server;
 		DefaultBuildSettings = BuildSettingsVersion.V8;
 		IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_9;
-		ExtraModuleNames.AddRange(new[] { "BraveContinent", "LxARPG", "LxDedicatedAccountRuntime" });
+		ExtraModuleNames.AddRange(new[] { "BraveContinent", "LxARPG", "BCWardrobe", "LxDedicatedAccountRuntime" });
 	}
 }

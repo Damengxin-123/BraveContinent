@@ -27,6 +27,8 @@ UE_DEFINE_GAMEPLAY_TAG_COMMENT(LxTag_Attribute_Combat_BlockDamageReduction, TEXT
 UE_DEFINE_GAMEPLAY_TAG_COMMENT(LxTag_Attribute_Combat_Armor, TEXT("属性.战斗.护甲"), "护甲");
 UE_DEFINE_GAMEPLAY_TAG_COMMENT(LxTag_Attribute_Combat_AttackPower, TEXT("属性.战斗.攻击力"), "攻击力");
 UE_DEFINE_GAMEPLAY_TAG_COMMENT(LxTag_Attribute_Combat_AttackSpeed, TEXT("属性.战斗.攻击速度"), "攻击速度");
+/** 施法速度默认一倍。 */
+UE_DEFINE_GAMEPLAY_TAG_COMMENT(LxTag_Attribute_Combat_CastSpeed, TEXT("属性.战斗.施法速度"), "施法速度");
 UE_DEFINE_GAMEPLAY_TAG_COMMENT(LxTag_Attribute_Action, TEXT("属性.行动"), "行动属性");
 UE_DEFINE_GAMEPLAY_TAG_COMMENT(LxTag_Attribute_Action_MovementSpeedBonus, TEXT("属性.行动.移动速度加成"), "移动速度加成");
 UE_DEFINE_GAMEPLAY_TAG_COMMENT(LxTag_Attribute_Action_CarryWeight, TEXT("属性.行动.负重"), "负重");

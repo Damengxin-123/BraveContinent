@@ -1,6 +1,6 @@
 #include "LxSafeItemOperations.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxManagedBackpackModule.h"
 
-#include "LxCharacterBackpackComponent.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxWarehouseInteractionComponent.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxTreasureChestInteractionComponent.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ItemBase/LxItemBase.h"
@@ -97,10 +97,11 @@ namespace
 	/** 客户端只能预检查；关联到非权威容器的槽位不可写入。 */
 	bool CanWriteSlot(ULxItemSlotData* Slot)
 	{
-		if (const ULxCharacterBackpackModule* Backpack = Slot ? Slot->GetTypedOuter<ULxCharacterBackpackModule>() : nullptr)
+		if (const ULxManagedBackpackModule* Backpack = Slot ? Slot->GetTypedOuter<ULxManagedBackpackModule>() : nullptr)
 		{
 			return !Backpack->GetOwner() || Backpack->GetOwner()->HasAuthority();
 		}
+
 		if (const ULxWarehouseInteractionComponent* Warehouse = Slot ? Slot->GetTypedOuter<ULxWarehouseInteractionComponent>() : nullptr)
 		{
 			return !Warehouse->GetOwner() || Warehouse->GetOwner()->HasAuthority();
@@ -116,7 +117,7 @@ namespace
 	struct FScopedSafeItemBatch
 	{
 		/** 本次操作涉及的背包模块。 */
-		TArray<ULxCharacterBackpackModule*> Backpacks;
+		TArray<ULxManagedBackpackModule*> ManagedBackpacks;
 		/** 本次操作涉及的仓库模块。 */
 		TArray<ULxWarehouseInteractionComponent*> Warehouses;
 		/** 本次作为来源参与提取的宝箱模块。 */
@@ -125,10 +126,11 @@ namespace
 		/** 收集槽位所属模块，避免重复开启同一批次。 */
 		void AddSlot(ULxItemSlotData* Slot)
 		{
-			if (ULxCharacterBackpackModule* Backpack = Slot ? Slot->GetTypedOuter<ULxCharacterBackpackModule>() : nullptr)
+			if (ULxManagedBackpackModule* Backpack = Slot ? Slot->GetTypedOuter<ULxManagedBackpackModule>() : nullptr)
 			{
-				Backpacks.AddUnique(Backpack);
+				ManagedBackpacks.AddUnique(Backpack);
 			}
+
 			if (ULxWarehouseInteractionComponent* Warehouse = Slot ? Slot->GetTypedOuter<ULxWarehouseInteractionComponent>() : nullptr)
 			{
 				Warehouses.AddUnique(Warehouse);
@@ -144,7 +146,7 @@ namespace
 		{
 			AddSlot(Source);
 			for (ULxItemSlotData* Slot : Slots) AddSlot(Slot);
-			for (ULxCharacterBackpackModule* Backpack : Backpacks) Backpack->BeginSafeItemBatch();
+			for (ULxManagedBackpackModule* Backpack : ManagedBackpacks) Backpack->BeginSafeItemBatch();
 			for (ULxWarehouseInteractionComponent* Warehouse : Warehouses) Warehouse->BeginSafeItemBatch();
 			for (ULxTreasureChestInteractionComponent* Chest : TreasureChests) Chest->BeginSafeItemBatch();
 		}
@@ -152,7 +154,7 @@ namespace
 		/** 所有槽位已经写入后统一重建绑定、更新界面并同步。 */
 		~FScopedSafeItemBatch()
 		{
-			for (ULxCharacterBackpackModule* Backpack : Backpacks) Backpack->EndSafeItemBatch();
+			for (ULxManagedBackpackModule* Backpack : ManagedBackpacks) Backpack->EndSafeItemBatch();
 			for (ULxWarehouseInteractionComponent* Warehouse : Warehouses) Warehouse->EndSafeItemBatch();
 			for (ULxTreasureChestInteractionComponent* Chest : TreasureChests) Chest->EndSafeItemBatch();
 		}

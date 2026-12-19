@@ -1,6 +1,7 @@
 #include "LxEquipmentCraftingWidget.h"
 
 #include "Components/Button.h"
+#include "Components/PanelWidget.h"
 #include "Components/TextBlock.h"
 #include "Components/Image.h"
 #include "Components/ListView.h"
@@ -13,7 +14,24 @@
 #include "LxARPG/LxSource/UI/ItemGrid/LxItemDragInfo.h"
 #include "UObject/StrongObjectPtr.h"
 
-void ULxCraftingGridWidget::SetManufacturingComponent(ULxItemManufacturingComponent* Component)
+namespace
+{
+    /** 复用蓝图中已有按钮的文本与版式。 */
+    bool SetCraftButtonLabel(UWidget* Widget, const FText& Label)
+    {
+        if (auto* Text = Cast<UTextBlock>(Widget))
+        {
+            Text->SetText(Label);
+            return true;
+        }
+        if (const auto* Panel = Cast<UPanelWidget>(Widget))
+            for (UWidget* Child : Panel->GetAllChildren())
+                if (SetCraftButtonLabel(Child, Label)) return true;
+        return false;
+    }
+}
+
+void ULxCraftingGridWidget::SetManufacturingComponent(ULxManagedManufacturingModule* Component)
 {
     Manufacturing = Component;
     SetItemSlotData(Component ? Component->GetSelectedSlot() : nullptr);
@@ -42,7 +60,7 @@ FReply ULxCraftingGridWidget::NativeOnMouseButtonDown(const FGeometry& Geometry,
 FReply ULxCraftingGridWidget::NativeOnMouseButtonUp(const FGeometry& Geometry, const FPointerEvent& Event) { return FReply::Handled(); }
 void ULxCraftingGridWidget::NativeOnDragDetected(const FGeometry& Geometry, const FPointerEvent& Event, UDragDropOperation*& Operation) { Operation = nullptr; }
 
-void ULxEquipmentCraftingWidget::SetManufacturingComponent(ULxItemManufacturingComponent* Component)
+void ULxEquipmentCraftingWidget::SetManufacturingComponent(ULxManagedManufacturingModule* Component)
 {
     if (Manufacturing)
     {
@@ -224,6 +242,43 @@ void ULxEquipmentCraftingWidget::RefreshEntryLists(ULxEquipment* Equipment)
 
 void ULxEquipmentCraftingWidget::RefreshCrafting()
 {
+	RequestUIRefresh();
+}
+
+void ULxEquipmentCraftingWidget::HandleEnhance() { if (Manufacturing) Manufacturing->RequestCraft(ELxEquipmentCraftOperation::Enhance); }
+void ULxEquipmentCraftingWidget::HandleAdjust()
+{
+    if (!Manufacturing) return;
+    if (Manufacturing->IsGemService()) Manufacturing->CycleGem();
+    else Manufacturing->RequestCraft(ELxEquipmentCraftOperation::AdjustEntries);
+}
+void ULxEquipmentCraftingWidget::HandleAdd()
+{
+    if (Manufacturing) Manufacturing->RequestCraft(Manufacturing->IsGemService()
+        ? ELxEquipmentCraftOperation::SocketGem : ELxEquipmentCraftOperation::AddEntry);
+}
+void ULxEquipmentCraftingWidget::HandleRemove()
+{
+    if (Manufacturing) Manufacturing->RequestCraft(Manufacturing->IsGemService()
+        ? ELxEquipmentCraftOperation::RemoveGem : ELxEquipmentCraftOperation::RemoveEntry);
+}
+void ULxEquipmentCraftingWidget::HandleClear() { if (Manufacturing) Manufacturing->ClearSelection(); }
+void ULxEquipmentCraftingWidget::HandleClose() { CloseUIDisplay(); }
+void ULxEquipmentCraftingWidget::HandleCompleted(const FLxEquipmentCraftResult& Result) {
+	PresentCraftResult(Result);
+	CompletionSnapshot = Result;
+	bCompletionPending = true;
+	RequestUIRefresh();
+}
+
+void ULxEquipmentCraftingWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+    if (bCompletionPending)
+    {
+        bCompletionPending = false;
+        OnCraftingCompleted(CompletionSnapshot);
+    }
     // 同步已有蓝图布局中的固定提示，避免继续显示旧的快速转移快捷键。
     if (UTextBlock* QuickTransferHint = Cast<UTextBlock>(GetWidgetFromName(TEXT("装备拖入说明"))))
         QuickTransferHint->SetText(FText::FromString(TEXT("将背包装备放入打造格\nCtrl＋左键可快速链接")));
@@ -291,14 +346,26 @@ void ULxEquipmentCraftingWidget::RefreshCrafting()
             Labels[Index]->SetText(FText::FromString(Text));
         }
     }
+    const bool bGemService = Manufacturing && Manufacturing->IsGemService();
+    if (EnhanceButton) EnhanceButton->SetVisibility(bGemService ? ESlateVisibility::Hidden : ESlateVisibility::Visible);
+    if (EnhanceQuote) EnhanceQuote->SetVisibility(bGemService ? ESlateVisibility::Hidden : ESlateVisibility::Visible);
+    SetCraftButtonLabel(AdjustButton, bGemService ? NSLOCTEXT("GemSocket", "ChooseButton", "切换宝石") : NSLOCTEXT("GemSocket", "AdjustButton", "调整词条"));
+    SetCraftButtonLabel(AddButton, bGemService ? NSLOCTEXT("GemSocket", "SocketButton", "镶嵌宝石") : NSLOCTEXT("GemSocket", "AddButton", "增加词条"));
+    SetCraftButtonLabel(RemoveButton, bGemService ? NSLOCTEXT("GemSocket", "ExtractButton", "卸除宝石") : NSLOCTEXT("GemSocket", "RemoveButton", "移除词条"));
+    if (bGemService)
+    {
+        if (CraftEntryHintText) CraftEntryHintText->SetText(FText::Format(NSLOCTEXT("GemSocket", "Current", "当前镶嵌：{0}"),
+            ULxEquipment::GetSocketGemName(Equipment ? Equipment->GetSocketGem() : FGameplayTag())));
+        if (AdjustButton) AdjustButton->SetIsEnabled(Equipment && !Manufacturing->IsRequestPending());
+        if (AdjustQuote) AdjustQuote->SetText(ULxEquipment::GetSocketGemName(Manufacturing->GetSelectedGem()));
+        const auto Install = Manufacturing->GetQuote(ELxEquipmentCraftOperation::SocketGem);
+        const auto Remove = Manufacturing->GetQuote(ELxEquipmentCraftOperation::RemoveGem);
+        if (AddButton) AddButton->SetIsEnabled(Install.bAvailable);
+        if (RemoveButton) RemoveButton->SetIsEnabled(Remove.bAvailable);
+        if (AddQuote) AddQuote->SetText(Install.bAvailable ? NSLOCTEXT("GemSocket", "UsesOne", "消耗 1 枚所选宝石") : Install.Reason);
+        if (RemoveQuote) RemoveQuote->SetText(Remove.bAvailable ? NSLOCTEXT("GemSocket", "ReturnsOne", "退回镶嵌宝石") : Remove.Reason);
+        if (GoldText) GoldText->SetText(NSLOCTEXT("GemSocket", "ServiceTitle", "珠宝工坊 · 宝石镶嵌"));
+    }
     if (ClearButton) ClearButton->SetIsEnabled(Equipment && Manufacturing && !Manufacturing->IsRequestPending());
     OnCraftingDisplayUpdated();
 }
-
-void ULxEquipmentCraftingWidget::HandleEnhance() { if (Manufacturing) Manufacturing->RequestCraft(ELxEquipmentCraftOperation::Enhance); }
-void ULxEquipmentCraftingWidget::HandleAdjust() { if (Manufacturing) Manufacturing->RequestCraft(ELxEquipmentCraftOperation::AdjustEntries); }
-void ULxEquipmentCraftingWidget::HandleAdd() { if (Manufacturing) Manufacturing->RequestCraft(ELxEquipmentCraftOperation::AddEntry); }
-void ULxEquipmentCraftingWidget::HandleRemove() { if (Manufacturing) Manufacturing->RequestCraft(ELxEquipmentCraftOperation::RemoveEntry); }
-void ULxEquipmentCraftingWidget::HandleClear() { if (Manufacturing) Manufacturing->ClearSelection(); }
-void ULxEquipmentCraftingWidget::HandleClose() { CloseUIDisplay(); }
-void ULxEquipmentCraftingWidget::HandleCompleted(const FLxEquipmentCraftResult& Result) { OnCraftingCompleted(Result); }

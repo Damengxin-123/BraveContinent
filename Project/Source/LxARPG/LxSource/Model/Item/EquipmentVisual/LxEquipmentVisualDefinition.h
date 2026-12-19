@@ -26,6 +26,12 @@ public:
     /** 安装后显示的网格。 */
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="装备|外观", DisplayName="模型")
     TSoftObjectPtr<UStaticMesh> Mesh;
+    /** 箭杆贴靠弓把的位置，以模型局部空间的米数配置。 */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="装备|弓箭", DisplayName="弓身承箭点（米）")
+    FVector BowRestMeters = FVector(-0.02, 0.04, 0.06);
+    /** 静止弦上箭尾的位置，零为下弦端，一为上弦端。 */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="装备|弓箭", DisplayName="弦上搭箭点比例", meta=(ClampMin="0.00", ClampMax="1.00"))
+    float BowNockRatio = 0.55f;
     /** 可选的主手武器实体；其蓝图定义模型和技能释放点。 */
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="装备|外观", meta=(DisplayName="武器实体类型"))
     TSubclassOf<ALxWeaponActor> WeaponClass;

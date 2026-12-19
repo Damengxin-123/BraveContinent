@@ -11,9 +11,8 @@ ULxMaterial::~ULxMaterial()
 
 ELxItemUseState ULxMaterial::ItemUse()
 {
-	return ELxItemUseState::Failed;
+	return UseFromOwnedBackpack();
 }
-
 
 FLxString ULxMaterial::ItemCountText()
 {

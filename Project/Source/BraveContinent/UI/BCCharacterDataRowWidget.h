@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "UI/BCCharacterPanelTypes.h"
 #include "BCCharacterDataRowWidget.generated.h"
 
@@ -14,7 +14,7 @@ DECLARE_MULTICAST_DELEGATE_TwoParams(FBCPanelRowAction, const FBCCharacterPanelR
 
 /** 六类面板共用的数据行；布局由蓝图子类提供。 */
 UCLASS(BlueprintType, Blueprintable, meta=(DisplayName="角色面板数据行控件"))
-class BRAVECONTINENT_API UBCCharacterDataRowWidget : public UUserWidget
+class BRAVECONTINENT_API UBCCharacterDataRowWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
 public:

@@ -1,8 +1,9 @@
 #pragma once
 
+#include "Components/ActorComponent.h"
 #include "CoreMinimal.h"
 #include "GameplayTagContainer.h"
-#include "Components/ActorComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxManagedItemModuleBase.h"
 #include "LxEquipmentCraftingTypes.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Equipment/LxEquipmentState.h"
 #include "LxItemManufacturingComponent.generated.h"
@@ -17,16 +18,16 @@ DECLARE_MULTICAST_DELEGATE(FOnLxManufacturingChanged);
 /** 打造结果事件，供蓝图播放反馈表现。 */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnLxEquipmentCrafted, const FLxEquipmentCraftResult&, Result);
 
-/** 玩家角色上的物品制造组件，装备强化和锻造是其中的子功能。 */
-UCLASS(BlueprintType, Blueprintable, ClassGroup=("物品"), meta=(BlueprintSpawnableComponent, DisplayName="物品制造组件"))
-class LXARPG_API ULxItemManufacturingComponent : public UActorComponent
+/** 物品管理下的制造模块，装备强化和锻造是其中的子功能。 */
+UCLASS(BlueprintType, Blueprintable, DisplayName="物品制造模块")
+class LXARPG_API ULxManagedManufacturingModule : public ULxManagedItemModuleBase
 {
     GENERATED_BODY()
 public:
-    /** 开启组件复制，随机操作只在服务端执行。 */
-    ULxItemManufacturingComponent();
+    /** 初始化随机流，随机操作只在服务端执行。 */
+    ULxManagedManufacturingModule();
     /** 结束当前服务和监听。 */
-    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+    virtual void OnModuleShutdown() override;
     /** 为交互管理器绑定当前NPC服务，进入新服务时清空上次选择。 */
     bool BeginEquipmentService(ULxFunctionPageInteractionComponent* Feature);
     /** 关闭服务引用，装备仍保存在玩家背包或装备栏中。 */
@@ -58,6 +59,15 @@ public:
     /** 请求一次服务端结算；等待期间禁止重复提交。 */
     UFUNCTION(BlueprintCallable, Category="物品制造|装备", DisplayName="执行装备打造")
     void RequestCraft(ELxEquipmentCraftOperation Operation);
+    /** 查询当前打开的页面是否是珠宝工坊。 */
+    UFUNCTION(BlueprintPure, Category="物品制造|镶嵌", DisplayName="是否宝石镶嵌服务")
+    bool IsGemService() const;
+    /** 选择宝石列表的下一项。 */
+    UFUNCTION(BlueprintCallable, Category="物品制造|镶嵌", DisplayName="切换宝石")
+    void CycleGem();
+    /** 读取当前选中的镶嵌材料。 */
+    UFUNCTION(BlueprintPure, Category="物品制造|镶嵌", DisplayName="获取所选宝石")
+    FGameplayTag GetSelectedGem() const;
     /** 获取玩家背包当前金币。 */
     UFUNCTION(BlueprintPure, Category="物品制造|装备", DisplayName="获取持有金币")
     int32 GetGoldCount() const;
@@ -73,6 +83,7 @@ public:
     UPROPERTY(BlueprintAssignable, Category="物品制造|装备", DisplayName="装备打造完成")
     FOnLxEquipmentCrafted OnEquipmentCrafted;
 private:
+    friend class ULxCharacterItemManagementComponent;
     /** 按稳定ID在当前玩家容器中定位装备。 */
     ULxItemSlotData* FindOwnedEquipment(const FGuid& ID) const;
     /** 排除已有词条和失效定义，候选池为空时使用属性增益词条。 */
@@ -86,11 +97,9 @@ private:
     FLxEquipmentCraftResult ExecuteCraft(ELxEquipmentCraftOperation Operation, const FGuid& ID,
         ULxFunctionPageInteractionComponent* Feature, int32 EntryIndex, const FLxEquipmentSaveRecord& ExpectedState);
     /** 接收客户端标识，重新查询NPC节点和装备，拒绝客户端提交概率或费用。 */
-    UFUNCTION(Server, Reliable, Category="物品制造|装备", DisplayName="服务端装备打造")
     void ServerCraft(ELxEquipmentCraftOperation Operation, FGuid ID, ULxInteractableComponent* NPC, int32 NodeIndex, int32 Revision,
         int32 EntryIndex, const FLxEquipmentSaveRecord& ExpectedState);
     /** 向拥有者发送结果，装备状态由容器复制同步。 */
-    UFUNCTION(Client, Reliable, Category="物品制造|装备", DisplayName="接收装备打造结果")
     void ClientCraftResult(const FLxEquipmentCraftResult& Result);
     /** 背包或装备变化时刷新操作状态。 */
     void HandleInventoryChanged();
@@ -111,6 +120,8 @@ private:
     FLxEquipmentCraftResult LastResult;
     /** 客户端提交互斥状态。 */
     bool bRequestPending = false;
+    /** 当前珠宝工坊选中的宝石目录下标。 */
+    int32 SelectedGemIndex = 0;
     /** 防止事件监听在扣费期间重入修改同一件装备。 */
     bool bExecuting = false;
     /** 服务端随机流，与界面预览独立。 */

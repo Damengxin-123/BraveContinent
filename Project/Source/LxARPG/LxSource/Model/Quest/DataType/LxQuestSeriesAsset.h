@@ -20,6 +20,24 @@ enum class ELxQuestGoal : uint8
 	Collect UMETA(DisplayName="持有指定物品"),
 	Equip UMETA(DisplayName="穿戴指定装备"),
 	Use UMETA(DisplayName="使用指定物品"),
+	Deliver UMETA(DisplayName="向NPC交付物品"),
+	MonsterKill UMETA(DisplayName="击杀指定怪物"),
+	Craft UMETA(DisplayName="制作指定物品"),
+};
+
+/** 可引用其他系列中已经完成的任务，使用与角色存档相同的标识。 */
+USTRUCT(BlueprintType, DisplayName="任务前置")
+struct LXARPG_API FLxQuestPrerequisite
+{
+	GENERATED_BODY()
+
+	/** 前置任务所属系列。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="任务|前置", DisplayName="系列ID", meta=(Categories="任务"))
+	FGameplayTag SeriesId;
+
+	/** 必须已经完成的具体任务。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="任务|前置", DisplayName="任务ID", meta=(Categories="任务"))
+	FGameplayTag QuestId;
 };
 
 /** 单个任务节点的静态配置，运行时通过任务ID标签从所属任务系列中查询。 */
@@ -58,6 +76,30 @@ struct LXARPG_API FLxQuestNodeDefinition
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="任务|内容", DisplayName="任务内容", meta=(MultiLine="true"))
 	FText QuestContent;
 
+	/** 图内前置仍由连线表达。此列表用于额外校验其他系列的任务。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="任务|前置", DisplayName="额外前置任务")
+	TArray<FLxQuestPrerequisite> CompletedQuestPrerequisites;
+
+	/** 供可选分支计数，只统计此处列出的正式任务结算节点。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="任务|前置", DisplayName="可计数的前置任务")
+	TArray<FLxQuestPrerequisite> CountedQuestPrerequisites;
+
+	/** 指定列表中至少完成的不同任务数量，零表示无需计数。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="任务|前置", DisplayName="最少完成任务数", meta=(ClampMin="0"))
+	int32 MinimumCompletedQuestCount = 0;
+
+	/** 非空时，角色须已习得其中至少一个职业。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="任务|前置", DisplayName="满足任一职业", meta=(Categories="职业"))
+	TArray<FGameplayTag> AnyLearnedProfessions;
+
+	/** 大于零时，至少一个已学习的战斗职业须达到该等级。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="任务|前置", DisplayName="战斗职业最低等级", meta=(ClampMin="0"))
+	int32 MinimumCombatProfessionLevel = 0;
+
+	/** 至少学会一枚伤害或效果修饰符文才能接取。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="任务|前置", DisplayName="需已学修饰符文")
+	bool bRequireLearnedModifierRune = false;
+
 	/** 提交任务时由任务交互模块给予提交者的物品及数量；为空时不发放物品。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="任务|奖励", DisplayName="奖励物品列表")
 	TArray<FLxItemQuote> RewardItemList;
@@ -75,8 +117,31 @@ struct LXARPG_API FLxQuestNodeDefinition
 	int32 FieldTier = 1;
 
 	/** 可计入目标的物品，同一档的不同装备可以合计。 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="任务|目标", DisplayName="目标物品", meta=(Categories="物品", EditCondition="Goal == ELxQuestGoal::Collect || Goal == ELxQuestGoal::Equip || Goal == ELxQuestGoal::Use", EditConditionHides))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="任务|目标", DisplayName="目标物品", meta=(Categories="物品", EditCondition="Goal == ELxQuestGoal::Collect || Goal == ELxQuestGoal::Equip || Goal == ELxQuestGoal::Use || Goal == ELxQuestGoal::Deliver || Goal == ELxQuestGoal::Craft", EditConditionHides))
 	TArray<FGameplayTag> GoalItems;
+
+	/** 使用目标的技能实例必须与本系列指定阶段登记的实例相同。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="任务|目标", DisplayName="匹配前序技能实例", meta=(Categories="任务", EditCondition="Goal == ELxQuestGoal::Use", EditConditionHides))
+	FGameplayTag SourceInstanceQuestId;
+
+	/** 接受任一所选种类，也接受它的下级种类。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="任务|目标", DisplayName="目标怪物", meta=(Categories="角色.怪物", EditCondition="Goal == ELxQuestGoal::MonsterKill", EditConditionHides))
+	TArray<FGameplayTag> GoalMonsters;
+
+	/** 检查物品标识是否属于任一目标，多个标签重合也只计一次。 */
+	bool MatchesItem(FGameplayTag Item) const;
+
+	/** 按角色的实际怪物种类匹配任一具体目标或父类目标。 */
+	bool MatchesMonster(FGameplayTag Kind) const;
+
+	/** 获取面向玩家的目标动作与对象名称。 */
+	FText GetGoalLabel() const;
+
+	/** 获取任务当前计数与目标总数。 */
+	FText GetGoalCounter(int32 Progress) const;
+
+	/** 为日志和追踪摘要生成同一条带目标名称的进度。 */
+	FText FormatGoalProgress(int32 Progress) const;
 
 	/** 首次提交时可授予一个可升级职业。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="任务|奖励", DisplayName="授予职业", meta=(Categories="职业"))

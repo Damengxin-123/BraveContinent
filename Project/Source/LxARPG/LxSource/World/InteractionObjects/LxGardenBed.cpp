@@ -11,7 +11,7 @@
 #include "LxSource/Model/Interaction/Logic/LxInteractionNode.h"
 #include "LxSource/Player/Controllers/LxPlayerController.h"
 #include "Net/UnrealNetwork.h"
-#include "TimerManager.h"
+#include "LxSource/Systems/WorldInfo/LxWorldScheduler.h"
 
 namespace
 {
@@ -61,7 +61,7 @@ void ALxGardenBed::BeginPlay()
 
 void ALxGardenBed::EndPlay(EEndPlayReason::Type Reason)
 {
-    GetWorldTimerManager().ClearTimer(GrowthTimer);
+    if (auto* Queue = GetWorld()->GetSubsystem<ULxWorldScheduler>()) Queue->Cancel(GrowthTimer);
     Super::EndPlay(Reason);
 }
 
@@ -90,12 +90,12 @@ void ALxGardenBed::Advance()
     int64 Now=FDateTime::UtcNow().ToUnixTimestamp();
     int32 Left=S.Remaining(Now);
     uint8 Stage=!S.Crop?0:!S.WateredAt?1:Left==0?4:Left>S.Duration()/2?2:3;
-    GetWorldTimerManager().ClearTimer(GrowthTimer);
+    if (auto* Queue = GetWorld()->GetSubsystem<ULxWorldScheduler>()) Queue->Cancel(GrowthTimer);
     if(Stage==2||Stage==3)
     {
         // 半程和成熟时刷新；定期复核 UTC，兼容暂停游戏或世界时间缩放。
         float Delay=FMath::Min(5.00f,float(Stage==2?Left-S.Duration()/2:Left));
-        GetWorldTimerManager().SetTimer(GrowthTimer,this,&ALxGardenBed::Advance,Delay,false);
+        GrowthTimer = GetWorld()->GetSubsystem<ULxWorldScheduler>()->Add(this, FSimpleDelegate::CreateUObject(this, &ThisClass::Advance), Delay, ELxWork::Background, false);
     }
     if(View.Stage==Stage) return;
     View.Stage=Stage;
@@ -147,23 +147,38 @@ void ALxGardenBed::RefreshGarden()
     };
     FString Status=Stage==0?FString(TEXT("待播种")):Crop+(Stage==1?TEXT("待浇水"):Stage==4?TEXT("成熟"):TEXT("生长中"));
     Add(0,FString::Printf(TEXT("农田 %d-%d · %s"),View.Cell.X,View.Cell.Y,*Status))->NpcDialogueText=Describe();
-    if(!Stage)
-    {
-        Add(1,TEXT("播种小麦"));
-        Add(2,TEXT("播种胡萝卜"));
-    }
     if(Stage==1) Add(3,TEXT("浇水"));
-    if(Stage==4) Add(4,TEXT("收获")+Crop);
     if(Stage==2||Stage==3) Add(5,TEXT("查看生长进度"));
-    Add(6,TEXT("离开"))->Type=ELxInteractionActionType::InteractionExit;
+    if(!IsDirectEntry()) Add(6,TEXT("离开"))->Type=ELxInteractionActionType::InteractionExit;
     Interaction->InteractionTreeAsset=Tree;
     Interaction->InitializeInteractionFeatures();
+}
+
+FText ALxGardenBed::DirectPrompt(APawn* Player) const
+{
+    const auto* PC=Player?Player->GetController():nullptr;
+    const auto* Control=PC?PC->FindComponentByClass<ULxHouseControl>():nullptr;
+    const int32 Seed=Control?Control->SelectedSeed:0;
+    FString Label=View.Stage==4?TEXT("收获")+GardenCropName(View.State.Crop):
+        Seed?TEXT("种下")+GardenCropName(Seed)+TEXT("种子"):FString(TEXT("播种"));
+    return FText::FromString(FString::Printf(TEXT("%s · 地块 %d-%d"),*Label,View.Cell.X,View.Cell.Y));
 }
 
 bool ALxGardenBed::SelectGardenNode(APawn* Player,ULxInteractionNode* Node)
 {
     if(!Player||!Interaction->OwnsInteractionNode(Node)) return false;
     int32 Action=Node->GetPersistentNodeID().D;
+    if(Action==0 && IsDirectEntry())
+    {
+        auto* PC=Player->GetController();
+        auto* Control=PC?PC->FindComponentByClass<ULxHouseControl>():nullptr;
+        if(!Control) return false;
+        if(View.Stage==4) Control->ServerGarden(this,4,View.State.Revision);
+        else if(Control->SelectedSeed && Control->FindSeed(Control->SelectedSeed))
+            Control->ServerGarden(this,Control->SelectedSeed,View.State.Revision);
+        else Control->OpenSeeds();
+        return true;
+    }
     if(Action==0)
     {
         Node->SetNpcDialogueText(Describe());

@@ -7,7 +7,6 @@
 
 class UPrimitiveComponent;
 class UCapsuleComponent;
-class ULxSkillDetectionComponent;
 class ULxSkillLifeComponent;
 class ULxSkillTriggerComponent;
 

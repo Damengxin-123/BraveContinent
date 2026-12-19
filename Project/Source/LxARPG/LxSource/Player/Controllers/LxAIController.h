@@ -16,7 +16,7 @@ class UAISenseConfig_Hearing;
 class ULxAIBehaviorTreeExecutor;
 class ULxInstantCombatRuntime;
 class ULxCombatInteractionTree;
-class ULxEquipmentVisualComponent;
+class ULxCharacterDataTransactionComponent;
 class ALxSkillUnitActor;
 class ALxAreaSkillUnitActor;
 class ALxRaySkillUnitActor;
@@ -54,10 +54,14 @@ class LXARPG_API ALxAIController : public AAIController
 public:
 	/** 创建并配置 AI 感知组件。 */
 	ALxAIController();
+	/** 战斗、受击、返程及伙伴行为不可被距离调度暂停。 */
+	bool NeedsFastDecision() const;
 	/** 返回菜单时终止当前行为和移动，保留角色实例及已恢复的单位数据。 */
 	void SuspendForMainMenu();
 	/** 在场景管理器要求时暂停空闲 AI，重新开放时恢复原控制配置。 */
 	void SetSceneBehaviorPaused(bool bPaused);
+	/** 独立记录玩家距离休眠，不覆盖区域管理器的暂停要求。 */
+	void SetNpcDistancePaused(bool bPaused);
 	/** 查询场景管理器是否已暂停此 AI。 */
 	bool IsSceneBehaviorPaused() const { return bSceneBehaviorPaused; }
 	/** 驾驶时临时停止决策并交出动作控制，独立于场景休眠。 */
@@ -65,7 +69,7 @@ public:
 	/** 驾驶期间由座位决定转向，场景休眠不取得转向权。 */
 	bool IsDriveBehaviorPaused() const { return DrivePauseStart.IsSet(); }
 	/** 驾驶暂停所有行为；场景休眠只作用于未入队角色。 */
-	bool IsBehaviorPaused() const { return (bSceneBehaviorPaused && !bCompanionBehavior) || DrivePauseStart.IsSet(); }
+	bool IsBehaviorPaused() const { return ((bSceneBehaviorPaused || bNpcDistancePaused) && !bCompanionBehavior) || DrivePauseStart.IsSet(); }
 	/** 停止旧行为并按角色的当前配置建立运行实例。 */
 	void ReloadCharacterBehavior();
 	/** 查询是否需要将蓝图回调内的切树延迟到当前指令结束更新。 */
@@ -185,17 +189,17 @@ private:
 	void QueueVisualSkillReaction(const ALxAICharacter& Self, ALxSkillUnitActor& Effect,
 		const FVector& StimulusLocation, const FVector& Escape);
 	/** 消费本次视觉刺激，尝试配置的防御动作。 */
-	bool TryVisualSkillReaction(ALxAICharacter& Self, ULxEquipmentVisualComponent& Equipment,
+	bool TryVisualSkillReaction(ALxAICharacter& Self, ULxCharacterDataTransactionComponent& Equipment,
 		const ULxCombatInteractionTree& Tree, double Now);
 	/** 结束离开范围效果时短暂接管的导航。 */
 	void FinishAreaRetreat();
 	/** 复用导航和闪避发起一次范围撤离，不依赖范围单元继续存活。 */
-	bool StartAreaRetreat(ALxAICharacter& Self, ULxEquipmentVisualComponent& Equipment,
+	bool StartAreaRetreat(ALxAICharacter& Self, ULxCharacterDataTransactionComponent& Equipment,
 		const FVector& Destination, double Now);
 	/** 本角色动作释放占用后，重新处理尚有效的待响应危险。 */
 	void HandleOwnActionChanged(const FLxCharacterMotionSignal& Signal);
 	/** 从仇恨记忆读取消耗品动作，并接近至普攻距离。 */
-	bool UpdateConsumableReaction(ALxAICharacter& Self, ULxEquipmentVisualComponent& Equipment,
+	bool UpdateConsumableReaction(ALxAICharacter& Self, ULxCharacterDataTransactionComponent& Equipment,
 		const ULxCombatInteractionTree& Tree, double Now);
 	/** 清除本次趁机进攻的移动、朝向占用与动作编号。 */
 	void FinishConsumableReaction();
@@ -222,7 +226,28 @@ private:
 	TObjectPtr<UAISenseConfig_Damage> DamageConfig;
 	TMap<TWeakObjectPtr<AActor>, FLxAITargetMemoryRecord> TargetMemory;
 	TSet<TWeakObjectPtr<AActor>> DynamicHostileTargets;
-	FTimerHandle AutomaticDecisionTimer;
+	friend class ALxAISpawnPointActor;
+	friend class ALxAICharacter;
+	/** 自动决策开启意图，与驾驶、场景休眠分开记录。 */
+	bool bDecisionEnabled = false;
+	/** 有归属的怪物由刷怪点统一调度。 */
+	TWeakObjectPtr<class ALxAISpawnPointActor> DecisionPoint;
+	/** 从普通角色批次进入适当的决策队列。 */
+	void ScheduleIndependentDecision();
+	/** 被攻击或感知到敌人后，本轮不得等待低频队列。 */
+	bool bDecisionWakeRequested = false;
+	/** 已经入队的普通决策，避免积压与切树后执行。 */
+	uint64 PendingDecision = 0;
+	/** 处理暂停、接管及伙伴转换引起的调度归属变更。 */
+	void RefreshDecisionSchedule();
+	/** 重置行为或完成死亡节点时取消所有已排期决策。 */
+	void StopDecisionSchedule();
+	/** 由营地或独立调度入口决定是否立即执行。 */
+	void DispatchDecision(bool bUrgent);
+	/** 消费一项排队决策，重新检查控制权。 */
+	void ExecuteQueuedDecision();
+	/** 受到攻击或感知敌人时立即恢复小队的正常周期。 */
+	void WakeDecisions();
 	/** 延迟到下一次计时器处理的动作信号。 */
 	FTimerHandle CombatReactionTimer;
 	/** 正在响应的仇恨目标和对应的动作编号。 */
@@ -303,6 +328,10 @@ private:
 	TWeakObjectPtr<AActor> DisengagedEnemy;
 	/** 正在视野内、可通过已有重叠事件更新的危险区域。 */
 	TSet<TWeakObjectPtr<ALxAreaSkillUnitActor>> ObservedAreas;
+	/** 按区域及距离两项合并结果切换决策、感知和移动。 */
+	void ApplyScenePause(bool bPaused);
+	/** 由全局 NPC 管理器控制的玩家距离休眠。 */
+	bool bNpcDistancePaused = false;
 	/** 场景遮挡引起的暂时休眠状态。 */
 	bool bSceneBehaviorPaused = false;
 	/** 驾驶暂停开始的世界时间（秒），用于保留等待和巡逻进度。 */

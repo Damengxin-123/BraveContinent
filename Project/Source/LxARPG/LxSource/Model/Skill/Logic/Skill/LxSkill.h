@@ -245,8 +245,8 @@ public:
 
 	/** 仅由释放模块在取得角色占用后开始蓄力，避免旧接口绕过统一链路。 */
 	bool BeginSkillCharge();
-	/** 为旧技能对象入口查找角色所属释放模块。 */
-	class ULxSkillCastModule* ResolveSkillCastModule() const;
+	/** 按施法上下文解析唯一事务入口。 */
+	class ULxCharacterDataTransactionComponent* ResolveCastTransaction() const;
 
 	/** 为释放组件开启蓄力结束后的释放占用，仅完成校验和互斥占用。 */
 	bool TryBeginChargeSkillReleaseTiming();

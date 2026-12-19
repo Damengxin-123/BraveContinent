@@ -1,5 +1,5 @@
 #include "LxEnergyBeamUnit.h"
-#include "LxSource/Model/Item/EquipmentVisual/LxEquipmentVisualComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/OverlapResult.h"
@@ -128,7 +128,7 @@ FVector ALxEnergyBeamUnit::ResolveAnchor()
     {
         if (const auto* Character = Cast<ALxBaseCharacter>(GetOwner()))
         {
-            const auto* Equipment = Character->FindComponentByClass<ULxEquipmentVisualComponent>();
+            const auto* Equipment = Character->FindComponentByClass<ULxCharacterDataTransactionComponent>();
             if (!Equipment || !Equipment->TryGetStaffTip(Beam.Spec.StaffTipSocket, LastAnchor))
                 LastAnchor = Character->GetSkillReleaseAnchorTransform().GetLocation();
         }

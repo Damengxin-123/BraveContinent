@@ -6,7 +6,6 @@
 
 class UButton;
 class UTextBlock;
-class ULxRestComponent;
 
 /** 休息加速入口的逻辑基类，位置和样式由界面蓝图布置。 */
 UCLASS(Blueprintable, meta=(DisplayName="休息界面", Category="交互"))
@@ -14,9 +13,21 @@ class LXARPG_API ULxRestWidget : public ULxUIBaseObject
 {
 	GENERATED_BODY()
 
+private:
+	/** 最近一次休息状态是否加速时间。 */
+	bool bAccelerationSnapshot = false;
+	/** 改键事件发生时的交互键。 */
+	FKey InteractionKeySnapshot;
+
+
+private:
+	/** 显示休息倍率和当前交互键。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
+
 public:
-	/** 将界面连接到本地角色的休息会话。 */
-	void SetRestComponent(ULxRestComponent* Component) { RestComponent = Component; }
+	/** 绑定角色休息事务，不依赖旧组件。 */
+	void SetRestData(class ULxCharacterDataTransactionComponent* Data);
 	/** 根据最新倍率和改键状态更新按钮文案。 */
 	void RefreshRestStatus();
 	/** 注册交互键并绑定布局中的按钮。 */
@@ -43,5 +54,5 @@ private:
 	UFUNCTION(BlueprintCallable, Category="休息|界面", meta=(DisplayName="切换时间加速"))
 	void ToggleAcceleration();
 	/** 接收当前交互操作的玩家休息组件。 */
-	TWeakObjectPtr<ULxRestComponent> RestComponent;
+	TWeakObjectPtr<class ULxCharacterDataTransactionComponent> RestData;
 };

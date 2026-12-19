@@ -1,12 +1,15 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "LxARPG/LxSource/Model/AI/Logic/LxAIBehaviorTreeExecutor.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "Misc/ScopeExit.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "LxSource/World/AISpawn/LxAISpawnPointActor.h"
+#include "LxSource/Systems/WorldInfo/LxWorldScheduler.h"
 #include "GameFramework/WorldSettings.h"
 #include "LxSource/Model/Interaction/DataType/LxInteractionTreeAsset.h"
 #include "LxSource/Model/AI/Logic/LxInstantCombatRuntime.h"
-#include "LxSource/Model/Effect/Logic/LxCharacterEffectProcessComponent.h"
 #include "LxSource/Model/Interaction/Logic/LxInteractableComponent.h"
 #include "LxSource/Model/Tags/LxAttributeEntryTags.h"
 #include "LxSource/Player/Characters/LxAICharacter.h"
@@ -85,7 +88,7 @@ bool FLxNpcBehaviorTreeTest::RunTest(const FString& Parameters)
 		Damage.TargetAttributeIDTag = LxTag_Attribute_Resource_Health;
 		Damage.DamageValue = 10.00f;
 		FLxDamageReceiveResult Result;
-		Npc->GetCharacterEffectProcessComponent()->ReceiveIncomingEffectPackage(Hit, Result, true);
+		Npc->FindComponentByClass<ULxCharacterDataTransactionComponent>()->ReceiveIncomingEffectPackage(Hit, Result, true);
 		TestTrue(TEXT("正式伤害入口忽略免伤NPC"), Result.bIgnoredDamage && Result.GetTotalDamageValue() == 0.00f);
 		auto* CombatTree = LoadObject<ULxInstantCombatTree>(nullptr,
 			TEXT("/Game/项目内容/功能资产/角色资产/怪物角色资产/城外怪物即时战斗.城外怪物即时战斗"));
@@ -95,6 +98,24 @@ bool FLxNpcBehaviorTreeTest::RunTest(const FString& Parameters)
 			TestFalse(TEXT("离开NPC树后解除整树免伤"), Npc->IsInvulnerable());
 			TestTrue(TEXT("旧实例已释放指令，新树拥有独立实例"),
 				!NpcRuntime->GetInstructionId().IsValid() && AI->GetInstantCombatRuntime() != NpcRuntime);
+			// 临时营地不启动生成或存档，只观测控制权变更和暂停、恢复。
+			const FTransform Pose(FVector::ZeroVector);
+			auto* Point = World->SpawnActorDeferred<ALxAISpawnPointActor>(ALxAISpawnPointActor::StaticClass(), Pose);
+			if (TestNotNull(TEXT("临时营地"), Point))
+			{
+				auto* Scheduler = World->GetSubsystem<ULxWorldScheduler>();
+				Npc->SetSpawnPoint(Point);
+				TestTrue(TEXT("交给营地后退出独立角色批次"), Point->GetDecisionMemberCount() == 1 &&
+					!Scheduler->Subscribed(ELxPulse::IndependentAI, AI));
+				AI->SetSceneBehaviorPaused(true);
+				TestEqual(TEXT("暂停最后一位时停止营地分发"), Point->GetDecisionMemberCount(), 0);
+				AI->SetSceneBehaviorPaused(false);
+				TestEqual(TEXT("唤醒时恢复原有战斗周期"), Point->GetDecisionPeriod(), 0.10);
+				Npc->SetSpawnPoint(nullptr);
+				TestTrue(TEXT("离开营地后恢复独立批次"), Point->GetDecisionMemberCount() == 0 &&
+					Scheduler->Subscribed(ELxPulse::IndependentAI, AI));
+				Point->Destroy();
+			}
 			TestTrue(TEXT("切回NPC树后恢复免伤"), Npc->SetCharacterBehaviorTree(NpcTree) && Npc->IsInvulnerable());
 		}
 		auto* Dialogue = LoadObject<ULxInteractionTreeAsset>(nullptr,
@@ -105,6 +126,17 @@ bool FLxNpcBehaviorTreeTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("角色可卸载对话树"), Npc->SetCharacterInteractionTree(nullptr));
 			TestEqual(TEXT("卸载后无旧交互入口"), Interaction->GetRootInteractionNodes().Num(), 0);
 		}
+		// 未配置死亡阶段也必须退出延迟死亡，不能让 AI 留在待机循环。
+		auto* Executor = NewObject<ULxAIBehaviorTreeExecutor>(Npc);
+		Executor->Initialize(Npc);
+		auto* Transaction = Npc->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+		TestTrue(TEXT("死亡分支前角色存活"), Transaction->IsCharacterAlive());
+		Transaction->SetDeferDeathForAI(true);
+		FLxAIAnalysisDecision Death;
+		Death.bHasBranch = true;
+		Death.Entry = ELxAIBehaviorEntry::CharacterDeath;
+		Executor->TickExecution(NewObject<ULxAIBehaviorTreeAsset>(), Death, nullptr, FVector::ZeroVector, 0.01f);
+		TestFalse(TEXT("缺少死亡阶段时正常结束生命周期"), Transaction->IsCharacterAlive());
 		CleanWorld();
 		return true;
 	};

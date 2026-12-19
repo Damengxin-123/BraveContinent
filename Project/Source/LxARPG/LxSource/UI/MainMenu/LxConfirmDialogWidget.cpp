@@ -1,4 +1,16 @@
 #include "LxConfirmDialogWidget.h"
+#include "LxARPG/LxSource/UI/Manager/LxUIManager.h"
+
+void ULxConfirmDialogWidget::OpenQuestNotice(const FText& Title, const FText& Message)
+{
+	OnResponse.AddUniqueDynamic(this, &ThisClass::DismissQuestNotice);
+	OpenRequiredDialog(Title, Message, INVTEXT("确定"));
+}
+
+void ULxConfirmDialogWidget::DismissQuestNotice(bool bConfirmed)
+{
+	if (auto* Manager = GetOwningUIManager()) Manager->UnmountRoleWindow(this);
+}
 #include "Components/Button.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/TextBlock.h"

@@ -1,6 +1,6 @@
 #include "LxProfessionLearningInteractionComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/Model/PlayerControl/Logic/LxPlayerInteractionModule.h"
 #include "LxARPG/LxSource/Model/Profession/DataType/LxProfessionTableConfig.h"
 #include "LxARPG/LxSource/Model/Profession/DataType/LxProfessionTreeAsset.h"
@@ -28,7 +28,7 @@ FText ULxProfessionLearningInteractionComponent::GetPromptText() const
 bool ULxProfessionLearningInteractionComponent::CheckInteractionRequirement_Implementation(ULxPlayerInteractionModule* Player) const
 {
 	const ALxPlayerCharacter* Character = Player ? Player->GetPlayerCharacter() : nullptr;
-	ULxCharacterDataTransferComponent* Data = Character ? Character->GetCharacterDataTransferComponent() : nullptr;
+	ULxCharacterDataTransactionComponent* Data = Character ? Character->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 	FLxProfessionLearnCheckResult Check;
 	return Data && Data->CanLearnProfession(Profession, Check);
 }
@@ -40,7 +40,7 @@ bool ULxProfessionLearningInteractionComponent::ExecuteInteraction_Implementatio
 	if (!Character) return false;
 	if (GetOwner()->HasAuthority())
 	{
-		ULxCharacterDataTransferComponent* Data = Character->GetCharacterDataTransferComponent();
+		ULxCharacterDataTransactionComponent* Data = Character->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 		return Data && Data->LearnProfession(Profession, 1, true, true);
 	}
 	if (ALxPlayerController* Controller = Cast<ALxPlayerController>(Character->GetController()))

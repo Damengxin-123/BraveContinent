@@ -1,8 +1,10 @@
 #include "LxItemSlotData.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxManagedBackpackModule.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxManagedEquipmentModule.h"
 #include "LxSource/World/InteractionObjects/LxHouseFurniture.h"
 #include "LxSource/Model/Item/DataType/Equipment/LxEquipment.h"
 #include "LxARPG/LxSource/Model/Item/Logic/LxSafeItemOperations.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterEquipmentComponent.h"
 
 bool ULxItemSlotData::AcceptsItemType(ULxItemBase* Item) const
 {
@@ -33,8 +35,37 @@ bool ULxItemSlotData::IsValid()
 	return m_pItemData != nullptr && m_pItemData->ItemIsValid();
 }
 
+namespace
+{
+	/** 背包与快捷栏共享同一物品实例，只按真实所属槽位发起请求。 */
+	bool UseManagedSlot(ULxItemSlotData* Slot)
+	{
+		if (!Slot || !Slot->IsValid()) return false;
+		auto* Bag = Slot->GetTypedOuter<ULxManagedBackpackModule>();
+		if (!Bag && Slot->GetSlotType() != ELxItemSlotType::Shortcut) return false;
+		auto* Actor = Slot->GetTypedOuter<AActor>();
+		auto* Data = Actor ? Actor->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+		if (!Data) return false;
+		if (Bag)
+		{
+			if (Data->GetBackpackSlotAt(Slot->GetSlotIndex()) == Slot) Data->UseBackpackItem(Slot->GetSlotIndex());
+			return true;
+		}
+		for (ULxItemSlotData* Source : Data->GetAllItems())
+		{
+			if (Source && Source->GetItem() == Slot->GetItem())
+			{
+				Data->UseBackpackItem(Source->GetSlotIndex());
+				return true;
+			}
+		}
+		return Slot->GetItem()->ItemType() != ELxItemType::Skill;
+	}
+}
+
 void ULxItemSlotData::ItemUse()
 {
+	if (UseManagedSlot(this)) return;
 	if (LxSafeItemOperations::IsSlotBusy(this) || !IsValid()
 		|| m_eSlotType == ELxItemSlotType::TreasureChest
 		|| m_eSlotType == ELxItemSlotType::Transaction)
@@ -70,6 +101,7 @@ void ULxItemSlotData::StartUseItem()
 
 void ULxItemSlotData::EndUseItem()
 {
+	if (UseManagedSlot(this)) return;
 	if (LxSafeItemOperations::IsSlotBusy(this) || !IsValid()
 		|| m_eSlotType == ELxItemSlotType::TreasureChest
 		|| m_eSlotType == ELxItemSlotType::Transaction)
@@ -107,9 +139,10 @@ bool ULxItemSlotData::SetItem(ULxItemBase* InItemData, bool bBroadcast)
 		return false;
 	}
 	if (bBroadcast)
-		if (auto* Equipment = Cast<ULxCharacterEquipmentModule>(GetOuter());
+		if (auto* Equipment = Cast<ULxManagedEquipmentModule>(GetOuter());
 			Equipment && Equipment->OwnsEquipmentSlot(this) && !Equipment->IsRestoringEquipment())
 			return Equipment->SetEquipmentItem(this, InItemData);
+
 
 	if (m_pItemData)
 	{
@@ -180,9 +213,10 @@ void ULxItemSlotData::NotifyItemDataChanged()
 
 void ULxItemSlotData::HandleItemCountChanged(ULxItemBase* ChangedItem)
 {
-	if (ChangedItem != m_pItemData)
+	if (ChangedItem != m_pItemData) return;
+	if (m_eSlotType == ELxItemSlotType::Shortcut && !ChangedItem->ItemIsValid())
 	{
-		return;
+		ClearItem(false);
 	}
 
 	OnItemDataChanged.Broadcast(m_pItemData);
@@ -263,9 +297,9 @@ ELxItemSlotDropResult ULxItemSlotData::ItemEnterToThis(ULxItemSlotData* InItemSl
 	}
 
 	// 装备交换集中处理双手占用，反向拖拽也不能绕过副手互斥规则。
-	if (auto* Equipment = Cast<ULxCharacterEquipmentModule>(GetOuter()); Equipment && Equipment->OwnsEquipmentSlot(this))
+	if (auto* Equipment = Cast<ULxManagedEquipmentModule>(GetOuter()); Equipment && Equipment->OwnsEquipmentSlot(this))
 		return Equipment->MoveEquipmentItem(this, InItemSlot);
-	if (auto* Equipment = Cast<ULxCharacterEquipmentModule>(InItemSlot->GetOuter()); Equipment && Equipment->OwnsEquipmentSlot(InItemSlot))
+	if (auto* Equipment = Cast<ULxManagedEquipmentModule>(InItemSlot->GetOuter()); Equipment && Equipment->OwnsEquipmentSlot(InItemSlot))
 		return Equipment->MoveEquipmentItem(this, InItemSlot);
 
 	if (!IsValid())

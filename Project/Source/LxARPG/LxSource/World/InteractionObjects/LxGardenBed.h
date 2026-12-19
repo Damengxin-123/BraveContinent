@@ -36,6 +36,10 @@ public:
     void UpdateGarden(const FLxGardenState& State);
     /** 更新入口对话或提交子选项，只有当前菜单节点有效。 */
     bool SelectGardenNode(APawn* Player, ULxInteractionNode* Node);
+    /** 空地与成熟地块由入口直接处理。 */
+    bool IsDirectEntry() const { return View.Stage==0 || View.Stage==4; }
+    /** 返回当前玩家在该地块看到的播种或收获提示。 */
+    FText DirectPrompt(APawn* Player) const;
     /** 同步农田视图。 */
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
@@ -62,5 +66,5 @@ private:
     /** 以土块中心为原点的查询球。 */
     UPROPERTY() TObjectPtr<USphereComponent> Range;
     /** 仅服务端正在生长的作物需要计时。 */
-    FTimerHandle GrowthTimer;
+    uint64 GrowthTimer = 0;
 };

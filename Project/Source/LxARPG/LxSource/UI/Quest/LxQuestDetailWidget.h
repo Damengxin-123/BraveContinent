@@ -21,7 +21,7 @@ public:
 	/** 从隐藏切换为可见时选择排序后的首项。 */
 	virtual void SetVisibility(ESlateVisibility InVisibility) override;
 	/** 更换角色时清除上一角色的选择。 */
-	virtual void UpdateUIComponents(ULxCharacterDataTransferComponent* Component) override;
+	virtual void UpdateUIComponents(ULxCharacterDataTransactionComponent* Component) override;
 	/** 由选项列表项回调选择任务，也可用于蓝图键盘导航。 */
 	UFUNCTION(BlueprintCallable, Category="任务UI|详细", DisplayName="选择任务项")
 	void SelectQuest(int32 OptionIndex);
@@ -53,6 +53,8 @@ public:
 	UFUNCTION(BlueprintImplementableEvent, Category="任务UI|详细", DisplayName="任务详情更新")
 	void OnQuestDetailUpdated(bool bHasSelection, const FLxQuestDetailViewData& Detail);
 protected:
+	/** 按游戏视口等比适配任务窗口，保留标题拖动后的中心偏移。 */
+	virtual void NativeTick(const FGeometry& Geometry, float DeltaTime) override;
 	/** 保留任务标识选择，重排列表并重新发送详情。 */
 	virtual void RefreshQuestDisplay() override;
 private:

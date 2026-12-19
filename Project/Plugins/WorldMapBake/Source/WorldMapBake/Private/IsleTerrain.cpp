@@ -299,6 +299,8 @@ static void Build(const FIslandMode& Mode)
 	UWorld* W=GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
 	if (!W || !W->GetWorldPartition() || W->GetPackage()->GetName()!=TEXT("/Game/项目内容/关卡/勇者大陆地图")
 		|| !W->GetWorldSettings()->ActorHasTag(TEXT("大陆宽版"))) return;
+	// 统一大陆关卡不再使用独立岛屿或旧高度图生成地表。
+	if (W->GetWorldSettings()->ActorHasTag(TEXT("群岛已并入大陆"))) return;
 	auto Fail=[&Mode](const TCHAR* Stage) { UE_LOG(LogTemp,Error,TEXT("%s 未完成：%s。"),Mode.Key,Stage); };
 	if (W->GetWorldSettings()->ActorHasTag(FName(Mode.Marker))) { UE_LOG(LogTemp,Display,TEXT("%s already built; skipped"),Mode.Key); return; }
 	TArray<FIsland> Items;

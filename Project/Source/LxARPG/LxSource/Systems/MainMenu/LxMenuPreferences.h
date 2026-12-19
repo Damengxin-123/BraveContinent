@@ -7,6 +7,16 @@
 class USoundClass;
 class USoundMix;
 
+/** 本机显示设置中的 DLSS 超分辨率档位。 */
+UENUM(BlueprintType,meta=(DisplayName="DLSS 超分辨率档位"))
+enum class ELxDLSSPreset : uint8
+{
+	Off UMETA(DisplayName="关闭"),
+	Quality UMETA(DisplayName="质量"),
+	Balanced UMETA(DisplayName="平衡"),
+	Performance UMETA(DisplayName="性能")
+};
+
 /** 帧率显示偏好变化通知，界面通过订阅恢复或停止采样。 */
 DECLARE_MULTICAST_DELEGATE_OneParam(FLxFrameRateDisplayChanged, bool);
 
@@ -19,6 +29,13 @@ public:
 	/** 加载三类音量对应的声音类与项目基础混音。 */
 	ULxMenuPreferences();
 
+	/** 本机保存的超分辨率选择。 */
+	UPROPERTY(Config)
+	ELxDLSSPreset DLSSPreset = ELxDLSSPreset::Off;
+	/** 当前图形设备是否支持 DLSS 超分辨率。 */
+	static bool IsDLSSAvailable();
+	/** 应用存档档位，并管理 DLSS 使用的内部渲染比例。 */
+	void ApplyDLSS(UWorld* World) const;
 	/** 是否显示帧率监测；默认保持原有显示行为。 */
 	UPROPERTY(config, EditAnywhere, Category="设置|画面", DisplayName="显示帧率")
 	bool bShowFrameRate = true;

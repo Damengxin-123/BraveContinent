@@ -10,16 +10,16 @@ struct FLxUIRegistrationData;
 
 class UCanvasPanel;
 class UCanvasPanelSlot;
+class ULxChatWidget;
+class ULxCompactAttributeWidget;
 class UProgressBar;
-class ULxSkillCastModule;
-class ULxPlayerAimModule;
+class ULxCharacterDataTransactionComponent;
 class ULxItemOperationUIRouter;
 class ULxManufacturingUIManager;
 class ULxEquipmentCraftingWidget;
 class ALxBaseCharacter;
 class ALxPlayerController;
 class ULxItemBase;
-class ULxChatWidget;
 class ULxDialogueInteractionWidget;
 class ULxItemTooltipWidget;
 class ULxInteractionEntranceWidget;
@@ -35,6 +35,7 @@ class ULxTooltipUIManager;
 class ULxTradeContainerWidget;
 class ULxTreasureChestWidget;
 class ULxWarehouseWidget;
+class ULxWorldMapWidget;
 class ULxSkillBackpackWidget;
 
 /** 主 UI 管理器，作为蓝图主界面的统一入口，并把不同表现形式的子 UI 分发给对应管理对象。 */
@@ -63,7 +64,7 @@ public:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
-	virtual void UpdateUIComponents(ULxCharacterDataTransferComponent* CharacterDataTransferComponent) override;
+	virtual void UpdateUIComponents(ULxCharacterDataTransactionComponent* InTransaction) override;
 
 	/** 把角色业务窗口挂到公共父级，保留原画布槽位的布局设置；模态窗口阻挡其他窗口激活。 */
 	UFUNCTION(BlueprintCallable, Category="UI管理器|角色窗口", DisplayName="挂载角色窗口")
@@ -87,6 +88,13 @@ public:
 
 	/** 按界面堆叠顺序处理 Esc，仅关闭当前最上层的一个窗口。 */
 	bool CloseTopGameplayWindow();
+
+    /** 从当前关卡的底图打开大地图，再次触发时关闭。 */
+    UFUNCTION(BlueprintCallable, Category="UI管理器|地图", meta=(DisplayName="打开或关闭大地图"))
+    bool ToggleWorldMap();
+
+    /** 判断是否正在浏览大地图，供快捷键决定是否接收输入。 */
+    bool IsWorldMapOpen() const;
 
 	/** 判断是否存在阻挡业务操作的可见模态窗口。 */
 	UFUNCTION(BlueprintPure, Category="UI管理器|角色窗口", DisplayName="是否存在阻挡模态窗口")
@@ -229,6 +237,14 @@ public:
 	/** 根据所有子 UI 管理器的当前显示状态刷新鼠标显示。 */
 	UFUNCTION(BlueprintCallable, Category="UI管理器", DisplayName="刷新鼠标显示状态")
 	void RefreshCursorState() const;
+    /** 创建并挂载任务确认或结算用的通用模态框。 */
+    ULxConfirmDialogWidget* CreateQuestDialog();
+	/** 打开本地聊天输入；输入框已有焦点时交给原发言接线提交。 */
+	bool BeginChatInput();
+	/** 容器交互开始时同时显示背包，并将当前容器放到左侧。 */
+	void OpenContainerWithBackpack(ULxUIBaseObject* Container);
+	/** 按实际窗口宽度为背包留出空间，标题拖动也遵守这一区间。 */
+	void FitContainerBesideBackpack(ULxUIBaseObject* Container, FVector2D ContainerSize) const;
 
 	/** 获取 HUD/常驻 UI 管理器。 */
 	UFUNCTION(BlueprintCallable, Category="UI管理器|子管理器", DisplayName="获取HUD管理器")
@@ -262,18 +278,29 @@ protected:
 	TObjectPtr<UCanvasPanel> WindowHost = nullptr;
 
 private:
+	/** 聊天显隐切换时，将角色属性面板移出聊天占用的底部空间。 */
+	void HandleChatVisibilityChanged(ESlateVisibility InVisibility);
+	/** 按聊天面板画布高度计算属性面板位置，保留设计器的尺寸。 */
+	void UpdateAttributeDocking();
+	/** 当前 HUD 注册的聊天。 */
+	TWeakObjectPtr<ULxChatWidget> ChatWidget;
+	/** 当前角色布局注册的左下角属性面板。 */
+	TWeakObjectPtr<ULxCompactAttributeWidget> DockedAttribute;
+	/** 属性面板在设计器中设置的贴底位置。 */
+	FVector2D AttributeDockPosition = FVector2D::ZeroVector;
+
 	/** 切换角色时绑定该角色的瞄准状态。 */
-	void BindAimIndicator(ULxPlayerAimModule* Module);
+	void BindAimIndicator(ULxCharacterDataTransactionComponent* Module);
 	/** 只在远程技能的瞄准状态下显示准星。 */
 	void RefreshAimIndicator(bool bAiming);
 	/** HUD 布局中的瞄准界面。 */
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> AimIndicator;
 	/** 当前瞄准状态来源。 */
-	TWeakObjectPtr<ULxPlayerAimModule> AimSource;
+	TWeakObjectPtr<ULxCharacterDataTransactionComponent> AimSource;
 
 	/** 监听当前受控角色的充能事件，切换角色时解除旧监听。 */
-	void BindChargeIndicator(ULxSkillCastModule* Module);
+	void BindChargeIndicator(ULxCharacterDataTransactionComponent* Module);
 	/** 用施法模块的真实进度刷新准星下方的进度条。 */
 	UFUNCTION()
 	void RefreshChargeIndicator(FGameplayTag SkillId, float Progress);
@@ -281,7 +308,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UProgressBar> ChargeIndicator;
 	/** 当前进度的数据来源，界面不延长角色生命周期。 */
-	TWeakObjectPtr<ULxSkillCastModule> ChargeSource;
+	TWeakObjectPtr<ULxCharacterDataTransactionComponent> ChargeSource;
 
 	/** 提示管理器复用公共悬浮承载层，创建独立对比窗口时不参与业务窗口排序。 */
 	friend class ULxTooltipUIManager;
@@ -289,6 +316,10 @@ private:
 	/** 由底到顶保存的业务窗口；隐藏窗口保留注册但不参与查询。 */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<ULxUIBaseObject>> RoleWindows;
+
+    /** 大地图由公共角色窗口层管理，随游戏界面销毁。 */
+    UPROPERTY(Transient)
+    TObjectPtr<ULxWorldMapWidget> WorldMapWidget;
 
 	/** 已注册为模态的窗口集合，显隐状态由查询时检查。 */
 	UPROPERTY(Transient)

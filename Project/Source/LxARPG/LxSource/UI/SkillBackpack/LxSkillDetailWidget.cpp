@@ -65,10 +65,10 @@ namespace
 		switch (Node->SummonOrder)
 		{
 		case ELxSummonOrder::Follow: return Scope + TEXT("跟随自己");
-		case ELxSummonOrder::Guard: return Scope + TEXT("守护自己");
+		case ELxSummonOrder::Guard: return Scope + TEXT("进入守护状态，在自己周围迎敌，敌人远离后回防");
 		case ELxSummonOrder::Stay: return Scope + TEXT("原地待命");
 		case ELxSummonOrder::MoveTo: return Scope + TEXT("前往指定地点");
-		case ELxSummonOrder::Attack: return Scope + TEXT("攻击指定敌人");
+		case ELxSummonOrder::Attack: return Scope + TEXT("进入攻击状态，主动寻找并攻击附近敌人");
 		case ELxSummonOrder::FightToDeath: return Scope + TEXT("与指定敌人死战");
 		case ELxSummonOrder::Detonate:
 			if (Node->RequiresSummonTarget()) return Scope + TEXT("接近指定敌人后自爆");
@@ -313,21 +313,7 @@ void ULxSkillDetailWidget::NativeConstruct()
 
 void ULxSkillDetailWidget::RefreshDetails()
 {
-	Details = FLxSkillDetailData();
-	if (IsValid(SelectedSkill) && SelectedSkill->ItemIsValid())
-	{
-		Details = ULxSkillDescriptionLibrary::DescribeFlow(SelectedSkill->GetSkillItemInformation().SkillFlow);
-		Details.bHasSkill = true;
-		Details.Name = SelectedSkill->ItemDisplayName();
-		if (!SelectedSkill->GetSkillItemInformation().SkillFlow)
-		{
-			Details.ManaText = FText::FromString(TEXT("魔力消耗：未配置"));
-			const FText Description = SelectedSkill->ItemDisplayDescription();
-			Details.Paragraphs.Add(Description.IsEmpty() ? FText::FromString(TEXT("暂无技能效果信息。")) : Description);
-		}
-	}
-	if (auto* Text = Cast<URichTextBlock>(GetWidgetFromName(TEXT("技能效果正文")))) Text->SetText(GetStyledDescriptionText());
-	OnDetailsUpdated(Details);
+	RequestUIRefresh();
 }
 
 FText ULxSkillDetailWidget::GetSkillNameText() const
@@ -378,4 +364,24 @@ FText ULxSkillDetailWidget::GetSkillSummaryText() const
 		: Flow->ReleaseType == ELxSkillReleaseType::SustainedRelease ? TEXT("持续释放")
 		: Flow->ReleaseType == ELxSkillReleaseType::ChargeRelease ? TEXT("蓄力释放") : TEXT("直接释放");
 	return FText::FromString(Release + TEXT("  /  ") + Number(Details.Paragraphs.Num()) + TEXT("项效果"));
+}
+
+void ULxSkillDetailWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	Details = FLxSkillDetailData();
+	if (IsValid(SelectedSkill) && SelectedSkill->ItemIsValid())
+	{
+		Details = ULxSkillDescriptionLibrary::DescribeFlow(SelectedSkill->GetSkillItemInformation().SkillFlow);
+		Details.bHasSkill = true;
+		Details.Name = SelectedSkill->ItemDisplayName();
+		if (!SelectedSkill->GetSkillItemInformation().SkillFlow)
+		{
+			Details.ManaText = FText::FromString(TEXT("魔力消耗：未配置"));
+			const FText Description = SelectedSkill->ItemDisplayDescription();
+			Details.Paragraphs.Add(Description.IsEmpty() ? FText::FromString(TEXT("暂无技能效果信息。")) : Description);
+		}
+	}
+	if (auto* Text = Cast<URichTextBlock>(GetWidgetFromName(TEXT("技能效果正文")))) Text->SetText(GetStyledDescriptionText());
+	OnDetailsUpdated(Details);
 }

@@ -83,6 +83,8 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="角色|复活", meta=(DisplayName="海平面标高（米）", Units="m"))
 	float SeaLevelMeters = 0.00f;
 
+	/** 单机场景测试使用临时角色，保持存档只读。 */
+	bool bSceneTest = false;
 	/** 当前世界停留在只读主菜单，环境照常运行。 */
 	bool bShowingMainMenu = false;
 	/** 当前正式关卡正在等待角色所在区域加载。 */

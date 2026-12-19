@@ -1,4 +1,7 @@
 #include "LxItemBase.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
+#include "GameFramework/Actor.h"
 #include "LxARPG/LxSource/Model/Item/Logic/LxSafeItemOperations.h"
 #include "LxARPG/LxSource/Model/Buff/DataType/LxBuff.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ConstData/LxItemConstData.h"
@@ -309,4 +312,17 @@ ELxItemUseState ULxItemBase::ItemUseEnd()
 
 void ULxItemBase::SetItemData(const FLxItemInformationBase* InItemData, FLxItemCount InItemCount)
 {
+}
+
+ELxItemUseState ULxItemBase::UseFromOwnedBackpack()
+{
+	const auto* Actor = GetTypedOuter<AActor>();
+	auto* Data = Actor ? Actor->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	if (Data && ItemIsValid())
+	{
+		for (ULxItemSlotData* Slot : Data->GetAllItems())
+			if (Slot && Slot->GetItem() == this && Data->OwnsBackpackSlot(Slot))
+				return Data->UseBackpackItem(Slot->GetSlotIndex()) ? ELxItemUseState::ActivateEntry : ELxItemUseState::Failed;
+	}
+	return ELxItemUseState::Failed;
 }

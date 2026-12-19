@@ -4,6 +4,7 @@
 #include "LxARPG/LxSource/Core/Database/LxUIBaseObject.h"
 #include "LxARPG/LxSource/Model/Input/DataType/LxInputData.h"
 #include "Types/SlateEnums.h"
+#include "LxARPG/LxSource/Systems/MainMenu/LxMenuPreferences.h"
 #include "LxSettingsWidget.generated.h"
 
 class UPanelWidget;
@@ -18,6 +19,10 @@ struct LXARPG_API FLxMenuSettingsValues
 	/** 整体画质；负一表示保留各项独立画质，零至四对应低到影视级。 */
 	UPROPERTY(BlueprintReadOnly, Category="设置|画面", meta=(DisplayName="画质等级", ClampMin="-1", ClampMax="4"))
 	int32 QualityLevel = -1;
+
+	/** 等待应用的本机 DLSS 超分辨率选择。 */
+	UPROPERTY(VisibleAnywhere,BlueprintReadOnly,Category="显示",meta=(DisplayName="DLSS 超分辨率"))
+	ELxDLSSPreset DLSSPreset = ELxDLSSPreset::Off;
 
 	/** 游戏画面的像素尺寸，(0, 0) 表示使用桌面分辨率，负值表示配置不可用。 */
 	UPROPERTY(BlueprintReadOnly, Category="设置|显示", meta=(DisplayName="分辨率"))
@@ -315,6 +320,10 @@ private:
 	/** 将用户选中的分辨率写入草稿，忽略程序同步所产生的选中事件。 */
 	UFUNCTION()
 	void HandleResolutionSelected(FString SelectedItem, ESelectInfo::Type SelectionType);
+
+	/** 将显示页的档位下拉框写入设置草稿。 */
+	UFUNCTION()
+	void HandleDLSSSelected(FString SelectedItem, ESelectInfo::Type SelectionType);
 
 	/** 当前编辑会话中按宽高排序的可选分辨率，与下拉列表顺序一致。 */
 	TArray<FIntPoint> ResolutionOptions;

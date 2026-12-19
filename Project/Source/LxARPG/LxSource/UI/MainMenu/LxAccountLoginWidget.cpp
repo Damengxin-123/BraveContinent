@@ -46,13 +46,22 @@ void ULxAccountLoginWidget::HandlePasswordCommitted(const FText& Text, ETextComm
 
 void ULxAccountLoginWidget::RefreshLoginStatus()
 {
-	const bool bCanSubmit = Account && !Account->IsLoggingIn() && !Account->IsLoggedIn();
+	bCanSubmitSnapshot = Account && !Account->IsLoggingIn() && !Account->IsLoggedIn();
+	bCanTestLoginSnapshot = Account && Account->IsTestLoginAvailable();
+	LoginStatusSnapshot = Account ? Account->GetLoginStatus() : FText::GetEmpty();
+	RequestUIRefresh();
+}
+
+void ULxAccountLoginWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	const bool bCanSubmit = bCanSubmitSnapshot;
 	SignInButton->SetIsEnabled(bCanSubmit);
 	if (TestSignInButton)
 	{
-		const bool bShowTestLogin = Account && Account->IsTestLoginAvailable();
+		const bool bShowTestLogin = bCanTestLoginSnapshot;
 		TestSignInButton->SetVisibility(bShowTestLogin ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 		TestSignInButton->SetIsEnabled(bCanSubmit && bShowTestLogin);
 	}
-	StatusText->SetText(Account ? Account->GetLoginStatus() : FText::GetEmpty());
+	StatusText->SetText(LoginStatusSnapshot);
 }

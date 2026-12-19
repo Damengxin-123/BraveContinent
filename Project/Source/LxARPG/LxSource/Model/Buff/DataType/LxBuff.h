@@ -8,8 +8,6 @@
 #include "LxARPG/LxSource/Model/Item/DataType/ItemBase/LxItemBase.h"
 #include "LxBuff.generated.h"
 
-class ULxItemEntryLogic;
-
 /**
  * @brief Buff 静态信息。
  *
@@ -24,6 +22,9 @@ struct FLxBuffInformation : public FLxItemInformationBase
 	/** @brief Buff 类型，例如常驻型、时效型、属性增益型等。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="物品|Buff", DisplayName="Buff类型")
 	ELxBuffType BuffType = ELxBuffType::None;
+	/** 食物等持续效果在近期战斗时跳过周期生效，持续时间正常流逝。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="物品|Buff", DisplayName="仅非战斗时周期生效")
+	bool bPeriodicOutsideCombatOnly = false;
 	// Buff 词条等待词条系统重新设计后再接入。
 
 	FLxBuffInformation()
@@ -63,6 +64,8 @@ public:
 
 	/** 获取运行时剩余时间。小于 0 表示永久 Buff。 */
 	float GetRemainingDuration() const { return RemainingDuration; }
+	/** 是否只在非战斗状态触发周期效果。 */
+	bool RequiresNonCombatPeriods() const { return m_fBuffInformation.bPeriodicOutsideCombatOnly; }
 
 protected:
 	virtual void SetItemData(const FLxItemInformationBase* InItemData, FLxItemCount InItemCount) override;

@@ -6,8 +6,9 @@
 #include "LxARPG/LxSource/Model/Skill/DataType/SkillUnit/LxSkillUnitResult.h"
 #include "LxSkillFlowExecution.generated.h"
 
+class ULxCharacterDataTransactionComponent;
 class ULxEquipment;
-class ULxEquipmentVisualComponent;
+
 class ULxSkillFeedbackSubsystem;
 class ULxSkill;
 struct FLxSkillCastContext;
@@ -42,6 +43,8 @@ public:
 	ALxSkillFlowExecution();
 	/** 从技能创建独立上下文和配置快照。 */
 	bool Initialize(ULxSkill* Source);
+	/** 查询该次施法是否使用事务战斗路径，供武器窗口核对。 */
+	bool UsesCombatTransaction() const { return bTransactionCast; }
 	/** 开启独立后台流程；不占用普通技能释放状态。 */
 	bool StartToggle();
 	/** 结算已运行时间并执行关闭分支，重复停止无副作用。 */
@@ -71,14 +74,18 @@ public:
 	/** 接收实际应用到生命或护盾的暴击，关联原始施法。 */
 	void ReportCritical(AActor* Target);
 private:
-	/** 释放时记录武器、动画编号，迟到的节点不能借用下一次挥击。 */
-	TWeakObjectPtr<ULxEquipmentVisualComponent> WeaponVisual;
+	/** 来源在流程创建时固定，角色同时拥有两套组件时不混用。 */
+	bool bTransactionCast = false;
+	/** 只在事务施法时读取新角色数据。 */
+	TWeakObjectPtr<ULxCharacterDataTransactionComponent> CombatTransaction;
+	/** 依据本次施法的来源检查存活状态和持续魔力。 */
+	bool CanMaintainToggle() const;
 	/** 本次释放开始时装备的主手物品。 */
 	TWeakObjectPtr<ULxEquipment> SourceWeapon;
-	/** 动画来源编号。 */
-	FGuid WeaponCastId;
 	/** 当前执行中的武器节点，在窗口关闭前保持流程存活。 */
 	FGuid WeaponNodeId;
+	/** 每次碎岩重击只允许雷鸣战锤触发一条连锁。 */
+	bool bHammerChainTriggered = false;
 	/** 应用节点命中词条并把真实接触结果送给后续节点。 */
 	void DispatchNodeHit(const ULxSkillFlowNode& Node, const FLxSkillUnitResult& Result, bool bPreparation);
 	/** 接收本次施法结果的世界子系统，关卡卸载后自动失效。 */

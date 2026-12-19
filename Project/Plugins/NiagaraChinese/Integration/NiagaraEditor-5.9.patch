@@ -1,0 +1,29 @@
+--- a/Plugins/FX/Niagara/Source/NiagaraEditor/Private/NiagaraNodeFunctionCall.cpp
++++ b/Plugins/FX/Niagara/Source/NiagaraEditor/Private/NiagaraNodeFunctionCall.cpp
+@@ -549,6 +549,12 @@
+ 	}
+ 	else
+ 	{
++		FText LocalizedTitle;
++		if (FunctionScript && FunctionDisplayName == DetectedName &&
++			FText::FindTextInLiveTable_Advanced(TEXT("NiagaraChinese"), *FunctionScript->GetOutermost()->GetName(), LocalizedTitle))
++		{
++			return LocalizedTitle;
++		}
+ 		return FText::FromString(FName::NameToDisplayString(FunctionDisplayName, false));
+ 	}
+ }
+--- a/Plugins/FX/Niagara/Source/NiagaraEditor/Private/ViewModels/Stack/NiagaraStackScriptItemGroup.cpp
++++ b/Plugins/FX/Niagara/Source/NiagaraEditor/Private/ViewModels/Stack/NiagaraStackScriptItemGroup.cpp
+@@ -105,6 +105,11 @@
+ 		FCreationArguments CreationArguments;
+ 		CreationArguments.ModuleAssetData = AssetData;
+ 		CreationArguments.DisplayName = FNiagaraEditorUtilities::FormatScriptName(AssetData.AssetName, bIsInLibrary);
++		FText LocalizedTitle;
++		if (FText::FindTextInLiveTable_Advanced(TEXT("NiagaraChinese"), *AssetData.PackageName.ToString(), LocalizedTitle))
++		{
++			CreationArguments.DisplayName = bIsInLibrary ? LocalizedTitle : FText::Format(INVTEXT("{0}*"), LocalizedTitle);
++		}
+ 		CreationArguments.Categories = { Category.ToString() };
+ 		CreationArguments.Description = FNiagaraEditorUtilities::FormatScriptDescription(AssetDescription, AssetData.GetSoftObjectPath(), bIsInLibrary);
+ 		CreationArguments.Keywords = Keywords;

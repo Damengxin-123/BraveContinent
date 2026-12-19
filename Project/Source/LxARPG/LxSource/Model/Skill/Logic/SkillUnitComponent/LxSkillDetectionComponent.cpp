@@ -1,7 +1,7 @@
 #include "LxSkillDetectionComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "Engine/World.h"
-#include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
 #include "LxARPG/LxSource/Model/Skill/Logic/SkillUnit/LxSkillUnitActor.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
 
@@ -264,8 +264,8 @@ bool ULxSkillDetectionComponent::IsTargetRelationAllowed(const ALxBaseCharacter*
 	{
 		TargetRelation = ELxSkillTargetRelation::Self;
 	}
-	else if (const ULxCharacterAttributeComponent* SourceAttributeComponent =
-		SourceCharacter->GetCharacterAttributeComponent())
+	else if (const ULxCharacterDataTransactionComponent* SourceAttributeComponent =
+		SourceCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>())
 	{
 		switch (SourceAttributeComponent->GetCharacterFactionRelation(InTargetCharacter))
 		{
@@ -291,8 +291,8 @@ bool ULxSkillDetectionComponent::MatchesTargetStateFilter(const ALxBaseCharacter
 		return false;
 	}
 
-	const ULxCharacterAttributeComponent* TargetAttributeComponent =
-		InTargetCharacter->GetCharacterAttributeComponent();
+	const ULxCharacterDataTransactionComponent* TargetAttributeComponent =
+		InTargetCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	if (!TargetAttributeComponent)
 	{
 		return TargetFilterSpec.RequiredTags.IsEmpty();

@@ -5,11 +5,10 @@
 #include "LxARPG/LxSource/Systems/SaveSystem/LxItemSaveData.h"
 #include "LxTradeContainerInteractionComponent.generated.h"
 
-class ULxCharacterDataTransferComponent;
+class ULxCharacterDataTransactionComponent;
 class ULxItemBase;
 class ULxItemSlotData;
 class ULxItemTransferTicket;
-class ULxCharacterBackpackModule;
 
 /** 交易容器状态改变，仅供 C++ 监听。 */
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnLxTradeContainerStateChanged, ELxInteractionDataState);
@@ -47,11 +46,11 @@ public:
 	ULxItemTransferTicket* BeginSafeExtractTradeItem(int32 SlotIndex, FText& OutReason);
 
 	/** 背包界面按商品凭证预检完整购买，允许支付金币释放出的合法空格参与放置。 */
-	bool CanBuyTradeItem(ULxCharacterBackpackModule* Backpack, int32 TradeSlotIndex, FText& OutReason) const;
+	bool CanBuyTradeItem(ULxCharacterDataTransactionComponent* Backpack, int32 TradeSlotIndex, FText& OutReason) const;
 
 	/** 完整预检出售及金币放置计划；失败不会清除来源物品。 */
 	UFUNCTION(BlueprintCallable, Category="交互|商城|安全操作", DisplayName="能否安全出售背包物品")
-	bool CanSellBackpackSlot(ULxItemSlotData* BackpackSlot, ULxCharacterDataTransferComponent* DataTransferComponent) const;
+	bool CanSellBackpackSlot(ULxItemSlotData* BackpackSlot, UPARAM(DisplayName="角色数据事务接口") ULxCharacterDataTransactionComponent* DataTransferComponent) const;
 
 	UFUNCTION(BlueprintCallable, Category="交互|商城", DisplayName="刷新交易槽位")
 	void RefreshTradeSlots();
@@ -60,24 +59,24 @@ public:
 	void SetTradeContainerState(ELxInteractionDataState InState);
 
 	UFUNCTION(BlueprintCallable, Category="交互|商城", DisplayName="是否可以买入槽位物品")
-	bool CanBuyTradeSlot(ULxItemSlotData* TradeSlot, ULxCharacterDataTransferComponent* DataTransferComponent) const;
+	bool CanBuyTradeSlot(ULxItemSlotData* TradeSlot, UPARAM(DisplayName="角色数据事务接口") ULxCharacterDataTransactionComponent* DataTransferComponent) const;
 
 	/** 按指定正数数量预检购买，单件和整组分别检查金币与背包空间。 */
 	UFUNCTION(BlueprintCallable, Category="交互|商城", DisplayName="能否购买指定数量商品")
-	bool CanBuyTradeSlotCount(ULxItemSlotData* TradeSlot, ULxCharacterDataTransferComponent* DataTransferComponent, int32 Count) const;
+	bool CanBuyTradeSlotCount(ULxItemSlotData* TradeSlot, UPARAM(DisplayName="角色数据事务接口") ULxCharacterDataTransactionComponent* DataTransferComponent, int32 Count) const;
 
 	UFUNCTION(BlueprintCallable, Category="交互|商城", DisplayName="买入交易槽位物品")
-	bool BuyTradeSlot(ULxItemSlotData* TradeSlot, ULxCharacterDataTransferComponent* DataTransferComponent);
+	bool BuyTradeSlot(ULxItemSlotData* TradeSlot, UPARAM(DisplayName="角色数据事务接口") ULxCharacterDataTransactionComponent* DataTransferComponent);
 
 	/** 购买指定正数数量，有限库存仅扣除实际数量，失败不会扣款。 */
 	UFUNCTION(BlueprintCallable, Category="交互|商城", DisplayName="购买指定数量商品")
-	bool BuyTradeSlotCount(ULxItemSlotData* TradeSlot, ULxCharacterDataTransferComponent* DataTransferComponent, int32 Count);
+	bool BuyTradeSlotCount(ULxItemSlotData* TradeSlot, UPARAM(DisplayName="角色数据事务接口") ULxCharacterDataTransactionComponent* DataTransferComponent, int32 Count);
 
 	UFUNCTION(BlueprintCallable, Category="交互|商城", DisplayName="买入交易槽位物品到指定背包槽位")
-	bool BuyTradeSlotToBackpackSlot(ULxItemSlotData* TradeSlot, ULxItemSlotData* TargetBackpackSlot, ULxCharacterDataTransferComponent* DataTransferComponent);
+	bool BuyTradeSlotToBackpackSlot(ULxItemSlotData* TradeSlot, ULxItemSlotData* TargetBackpackSlot, UPARAM(DisplayName="角色数据事务接口") ULxCharacterDataTransactionComponent* DataTransferComponent);
 
 	UFUNCTION(BlueprintCallable, Category="交互|商城", DisplayName="卖出背包槽位物品")
-	bool SellBackpackSlot(ULxItemSlotData* BackpackSlot, ULxCharacterDataTransferComponent* DataTransferComponent);
+	bool SellBackpackSlot(ULxItemSlotData* BackpackSlot, UPARAM(DisplayName="角色数据事务接口") ULxCharacterDataTransactionComponent* DataTransferComponent);
 
 	/** 获取一个背包槽位整组物品按当前收购比例计算出的总售价。 */
 	UFUNCTION(BlueprintPure, Category="交互|商城", DisplayName="获取背包槽位出售总价")
@@ -152,16 +151,12 @@ private:
 	void BroadcastTradeSlotsChanged() const;
 	void SyncReplicatedTradeSlots();
 	void ApplyReplicatedTradeSlots();
-	FLxItemQuote BuildItemQuoteFromSlot(ULxItemSlotData* SlotData) const;
-	void BindPlayerDataTransfer(ULxCharacterDataTransferComponent* DataTransferComponent);
-	void UnbindPlayerDataTransfer();
-	bool BuildTradeItemQuote(ULxItemSlotData* TradeSlot, FLxItemQuote& OutItemQuote) const;
-	bool BuildGoldCost(int32 Price, TArray<FLxItemQuote>& OutCostItemList) const;
+	void BindPlayerTransaction(ULxCharacterDataTransactionComponent* InTransaction);
+	void UnbindPlayerTransaction();
 	/** 按数量完整规划商品、金币与库存后一次提交，数量为零沿用整组购买。 */
 	bool ExecuteAtomicPurchase(ULxItemSlotData* TradeSlot, ULxItemSlotData* TargetSlot,
-		ULxCharacterDataTransferComponent* DataTransferComponent, int32 PurchaseCount = 0);
+		ULxCharacterDataTransactionComponent* Backpack, int32 PurchaseCount = 0);
 	int32 CalculateItemPrice(ULxItemBase* Item, float ValueRate = 1.0f) const;
-	int32 CalculateSlotPrice(ULxItemSlotData* Slot) const;
 
 	UFUNCTION()
 	void HandlePlayerBackpackItemChanged(const TArray<ULxItemSlotData*>& BackpackItems);
@@ -170,7 +165,7 @@ private:
 	void OnRep_TradeSlots();
 
 	UPROPERTY(Transient)
-	TObjectPtr<ULxCharacterDataTransferComponent> BoundDataTransferComponent = nullptr;
+	TObjectPtr<ULxCharacterDataTransactionComponent> BoundTransaction = nullptr;
 
 	bool bTradeContainerInitialized = false;
 };

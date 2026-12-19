@@ -1,4 +1,8 @@
 #include "LxPlayerInteractionModule.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxARPG/LxSource/UI/MainMenu/LxConfirmDialogWidget.h"
+#include "LxARPG/LxSource/UI/Manager/LxUIManager.h"
+#include "LxARPG/LxSource/Systems/LxLocalPlayerSubsystem.h"
 #include "LxARPG/LxSource/Player/Controllers/LxPlayerController.h"
 #include "LxARPG/LxSource/Model/Companion/Logic/LxCompanionComponent.h"
 #include "LxARPG/LxSource/Model/Companion/Logic/LxDriverSeatComponent.h"
@@ -9,13 +13,11 @@
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxItemTransferInteractionComponent.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxFunctionPageInteractionComponent.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ConstData/LxItemConstData.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "LxARPG/LxSource/Model/Input/DataType/LxInputData.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
 #include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
 #include "LxARPG/LxSource/Player/Characters/LxAICharacter.h"
-#include "LxARPG/LxSource/World/InteractionObjects/LxRestComponent.h"
 #include "LxARPG/LxSource/World/InteractionObjects/LxRestSeat.h"
 #include "LxARPG/LxSource/World/InteractionObjects/LxGardenBed.h"
 
@@ -57,12 +59,6 @@ namespace
 		}
 		else if (Member->Kind == ELxCompanionKind::Teammate)
 			Add(ELxPartyInteraction::Leave, NSLOCTEXT("LxParty", "Leave", "离队"));
-		else
-		{
-			if (Companion.GetSelectedSummon() != Character)
-				Add(ELxPartyInteraction::Select, NSLOCTEXT("LxParty", "Select", "选为指挥对象"));
-			Add(ELxPartyInteraction::Dismiss, NSLOCTEXT("LxParty", "Dismiss", "解除召唤"));
-		}
 	}
 
 	/** 仅折叠纯配方分组，保留混有任务、商店或其他对话的分支。 */
@@ -156,13 +152,13 @@ void ULxPlayerInteractionModule::InitializeModule(ULxPlayerControlComponent* InO
 		return;
 	}
 
-	if (ULxCharacterDataTransferComponent* DataTransferComponent =
-		OwnerCharacter->GetCharacterDataTransferComponent())
+	if (ULxCharacterDataTransactionComponent* Transaction =
+		OwnerCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>())
 	{
-		DataTransferComponent->OnQuestProgressChanged.RemoveAll(this);
-		DataTransferComponent->OnQuestProgressChanged.AddUObject(this, &ULxPlayerInteractionModule::HandleInteractionRequirementChanged);
-		DataTransferComponent->OnProfessionChanged.RemoveAll(this);
-		DataTransferComponent->OnProfessionChanged.AddUObject(this, &ULxPlayerInteractionModule::HandleInteractionRequirementChanged);
+		Transaction->OnQuestsChanged.RemoveAll(this);
+		Transaction->OnQuestsChanged.AddUniqueDynamic(this, &ULxPlayerInteractionModule::HandleInteractionRequirementChanged);
+		Transaction->OnProfessionsChanged.RemoveAll(this);
+		Transaction->OnProfessionsChanged.AddUniqueDynamic(this, &ULxPlayerInteractionModule::HandleInteractionRequirementChanged);
 	}
 
 	InitMonitorRegistration();
@@ -172,11 +168,11 @@ void ULxPlayerInteractionModule::ShutdownModule()
 {
 	if (ALxBaseCharacter* OwnerCharacter = GetPlayerCharacter())
 	{
-		if (ULxCharacterDataTransferComponent* DataTransferComponent =
-			OwnerCharacter->GetCharacterDataTransferComponent())
+		if (ULxCharacterDataTransactionComponent* Transaction =
+			OwnerCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>())
 		{
-			DataTransferComponent->OnQuestProgressChanged.RemoveAll(this);
-			DataTransferComponent->OnProfessionChanged.RemoveAll(this);
+			Transaction->OnQuestsChanged.RemoveAll(this);
+			Transaction->OnProfessionsChanged.RemoveAll(this);
 		}
 	}
 	ClearInteractableComponents();
@@ -196,7 +192,14 @@ void ULxPlayerInteractionModule::HandleInputValue(ELxInputActionID InInputAction
 		return;
 	}
 
-	if (InInputActionID == ELxInputActionID::InteractionBack)
+	if (InInputActionID == ELxInputActionID::InteractionInteract)
+	{
+		auto* Rest = GetPlayerCharacter()->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+		if (Rest && Rest->IsResting()) Rest->ToggleTimeAcceleration();
+		else if (!OnConfirmEntrance.ExecuteIfBound() && CanSelectEntranceOption() && !CachedEntranceOptions.IsEmpty())
+			SelectEntranceOptionByIndex(0);
+	}
+	else if (InInputActionID == ELxInputActionID::InteractionBack)
 	{
 		BackToParentInteractionNode();
 	}
@@ -208,6 +211,7 @@ void ULxPlayerInteractionModule::HandleInputValue(ELxInputActionID InInputAction
 
 void ULxPlayerInteractionModule::InitMonitorRegistration()
 {
+	RegisterInputActionReceive(ELxInputActionID::InteractionInteract);
 	RegisterInputActionReceive(ELxInputActionID::InteractionBack);
 	RegisterInputActionReceive(ELxInputActionID::InteractionCancel);
 }
@@ -301,7 +305,7 @@ void ULxPlayerInteractionModule::RefreshEntranceOptions()
 		OnEntranceOptionsUpdated.Broadcast(CachedEntranceOptions);
 		return;
 	}
-	if (Player && Player->GetRestComponent()->IsResting())
+	if (Player && Player->FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsResting())
 	{
 		OnEntranceOptionsUpdated.Broadcast(CachedEntranceOptions);
 		return;
@@ -428,6 +432,12 @@ void ULxPlayerInteractionModule::SelectInteractionOption(const FLxInteractionOpt
 
 bool ULxPlayerInteractionModule::ActivateInteractionOption(const FLxInteractionOption& InOption)
 {
+    return ActivateOptionInternal(InOption, false);
+}
+
+bool ULxPlayerInteractionModule::ActivateOptionInternal(const FLxInteractionOption& InOption, bool bDeliveryConfirmed)
+{
+    if (DeliveryDialog) return false;
 	// 功能执行和界面回调会重建选项缓存，先复制参数以免缓存元素的引用失效。
 	FLxInteractionOption Option = InOption;
 	auto* Rider = GetPlayerCharacter();
@@ -444,7 +454,9 @@ bool ULxPlayerInteractionModule::ActivateInteractionOption(const FLxInteractionO
 	}
 	if (Companion && Companion->GetDriverSeat()) return false;
 	if (auto* Candidate = Option.PartyCharacter.Get())
-		return Companion && CanSelectEntranceOption() && PartyCandidates.Contains(Candidate)
+		// 只接受当前开放的伙伴交互，旧的选择或解除提示不能占用拾取键。
+		return (Option.PartyAction == ELxPartyInteraction::Recruit || Option.PartyAction == ELxPartyInteraction::Leave)
+			&& Companion && CanSelectEntranceOption() && PartyCandidates.Contains(Candidate)
 			&& Companion->CanInteractWith(Candidate) && Companion->RequestPartyAction(Candidate, Option.PartyAction);
 	// 缓存选项可能来自已经替换的资产，普通节点与返回选项也必须校验所属树和范围。
 	if (!Option.IsValid() || !IsValid(Option.SourceInteractionComponent)
@@ -493,16 +505,22 @@ bool ULxPlayerInteractionModule::ActivateInteractionOption(const FLxInteractionO
 		return false;
 	}
 
+    if (Quest && CurrentHint == ELxQuestHint::ReadyToSubmit && !bDeliveryConfirmed)
+    {
+        const FText Message = Quest->GetDeliveryConfirmation();
+        if (!Message.IsEmpty()) return RequestDeliveryConfirmation(Option, Message);
+    }
+
 	// 农田入口沿用普通对话导航，操作子项通过玩家持有的控制器发往服务端。
 	if (auto* Bed = Cast<ALxGardenBed>(Option.SourceInteractionComponent->GetOwner());
 		Bed && Option.InteractionNode->GetInteractionActionType() != ELxInteractionActionType::InteractionExit)
 	{
-		const bool bAction = Option.InteractionNode->GetParentNode() != nullptr;
+		const bool bAction = Bed->IsDirectEntry() || Option.InteractionNode->GetParentNode() != nullptr;
 		if (!Bed->SelectGardenNode(GetPlayerCharacter(), Option.InteractionNode)) return false;
 		if (bAction)
 		{
 			OnInteractionOptionExecuted.Broadcast(Option);
-			CancelInteraction();
+			if (!Bed->IsDirectEntry()) CancelInteraction();
 			RefreshEntranceOptions();
 			return true;
 		}
@@ -513,7 +531,7 @@ bool ULxPlayerInteractionModule::ActivateInteractionOption(const FLxInteractionO
 		auto* Player = GetPlayerCharacter();
 		auto* Seat = Cast<ALxRestSeat>(Option.SourceInteractionComponent->GetOwner());
 		if (!Player || !Seat) return false;
-		Player->GetRestComponent()->RequestRest(Seat, Option.InteractionNode->GetRuntimeNodeIndex(),
+		Player->FindComponentByClass<ULxCharacterDataTransactionComponent>()->RequestRest(Seat, Option.InteractionNode->GetRuntimeNodeIndex(),
 			Option.SourceInteractionComponent->GetInteractionTreeRevision());
 		OnInteractionOptionExecuted.Broadcast(Option);
 		return true;
@@ -729,6 +747,7 @@ void ULxPlayerInteractionModule::UpdateNpcConversationFacing(ULxInteractableComp
 
 void ULxPlayerInteractionModule::CancelInteraction()
 {
+	DismissDeliveryConfirmation();
 	UpdateNpcConversationFacing(CurrentInteractableComponent, nullptr);
 	InteractionPhase = ELxPlayerInteractionPhase::None;
 	CurrentInteractableComponent = nullptr;
@@ -736,6 +755,44 @@ void ULxPlayerInteractionModule::CancelInteraction()
 	CachedCurrentOptions.Reset();
 	OnCurrentInteractionOptionsUpdated.Broadcast(CachedCurrentOptions);
 	OnInteractionCancelled.Broadcast();
+}
+
+bool ULxPlayerInteractionModule::RequestDeliveryConfirmation(const FLxInteractionOption& Option, const FText& Message)
+{
+	auto* Character = GetPlayerCharacter();
+	auto* Controller = Character ? Cast<APlayerController>(Character->GetController()) : nullptr;
+	auto* Local = Controller ? ULxLocalPlayerSubsystem::GetFromLocalPlayer(Controller->GetLocalPlayer()) : nullptr;
+	auto* Manager = Local ? Local->GetUIManager() : nullptr;
+	DeliveryDialog = Manager ? Manager->CreateQuestDialog() : nullptr;
+	if (!DeliveryDialog) return false;
+	PendingDelivery = Option;
+	PendingDelivery.QuestHint = ELxQuestHint::ReadyToSubmit;
+	DeliveryOrigin = CurrentInteractionNode;
+	DeliveryRevision = Option.SourceInteractionComponent->GetInteractionTreeRevision();
+	DeliveryDialog->OnResponse.AddUniqueDynamic(this, &ThisClass::OnDeliveryResponse);
+	DeliveryDialog->OpenDialog(INVTEXT("确认交付道具"), Message, INVTEXT("消耗并提交"));
+	return true;
+}
+
+void ULxPlayerInteractionModule::OnDeliveryResponse(bool bConfirmed)
+{
+	const FLxInteractionOption Option = PendingDelivery;
+	const bool bCurrent = CurrentInteractionNode == DeliveryOrigin.Get() && IsValid(Option.SourceInteractionComponent)
+		&& Option.SourceInteractionComponent->GetInteractionTreeRevision() == DeliveryRevision;
+	DismissDeliveryConfirmation();
+	if (bConfirmed && bCurrent) ActivateOptionInternal(Option, true);
+}
+
+void ULxPlayerInteractionModule::DismissDeliveryConfirmation()
+{
+	if (!DeliveryDialog) return;
+	auto* Dialog = DeliveryDialog.Get();
+	DeliveryDialog = nullptr;
+	PendingDelivery = {};
+	DeliveryOrigin.Reset();
+	DeliveryRevision = INDEX_NONE;
+	Dialog->OnResponse.RemoveDynamic(this, &ThisClass::OnDeliveryResponse);
+	if (auto* Manager = Dialog->GetOwningUIManager()) Manager->UnmountRoleWindow(Dialog);
 }
 
 FLxInteractionOption ULxPlayerInteractionModule::BuildOption(ULxInteractableComponent* SourceComponent, ULxInteractionNode* Node, bool bIsBackOption) const
@@ -748,6 +805,9 @@ FLxInteractionOption ULxPlayerInteractionModule::BuildOption(ULxInteractableComp
 	if (Node)
 	{
 		Option.PromptText = Node->GetPromptText();
+        if (auto* Bed = SourceComponent ? Cast<ALxGardenBed>(SourceComponent->GetOwner()) : nullptr;
+            Bed && !Node->GetParentNode() && Bed->IsDirectEntry())
+            Option.PromptText = Bed->DirectPrompt(GetPlayerCharacter());
 		Option.InteractionIcon = Node->GetInteractionIcon();
 		Option.InteractionType = Node->GetInteractionActionType();
 		if (const auto* Quest = Cast<ULxQuestInteractionComponent>(Node->GetInteractionFeature()))

@@ -151,9 +151,13 @@ void ULxItemTooltipWidget::RefreshItemPresentation(bool bShowItemValue)
 	if (UWidget* Count = GetWidgetFromName(TEXT("数量")))
 		Count->SetVisibility(bEquipment || Information.ItemType == ELxItemType::Skill || Information.ItemType == ELxItemType::Buff
 			? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	const bool bHasDescription = !Information.ItemDisplayDescription.IsEmptyOrWhitespace();
+	FText Details = Information.ItemDisplayDescription;
+	if (const auto* Equipment = Cast<ULxEquipment>(m_pCurrentItem); Equipment && Equipment->GetSocketGem().IsValid())
+		Details = FText::Format(NSLOCTEXT("GemSocket", "Tooltip", "{0}\n镶嵌：{1}"), Details,
+			ULxEquipment::GetSocketGemName(Equipment->GetSocketGem()));
+	const bool bHasDescription = !Details.IsEmptyOrWhitespace();
 	if (auto* Description = Cast<UTextBlock>(GetWidgetFromName(TEXT("详细信息"))))
-		Description->SetText(Information.ItemDisplayDescription);
+		Description->SetText(Details);
 	for (const TCHAR* Name : {TEXT("描述框"), TEXT("描述分隔尺寸")})
 	{
 		if (UWidget* Widget = GetWidgetFromName(Name))

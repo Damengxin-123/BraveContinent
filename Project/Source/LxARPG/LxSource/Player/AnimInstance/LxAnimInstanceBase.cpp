@@ -2,11 +2,12 @@
 
 
 #include "LxAnimInstanceBase.h"
+#include "Animation/AnimMontage.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "Animation/ActiveMontageInstanceScope.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "LxARPG/LxSource/Model/Animation/Nodes/LxAnimNotify_ActionEvent.h"
 #include "LxARPG/LxSource/Model/Animation/Nodes/LxActionNotifyScope.h"
-#include "LxARPG/LxSource/Model/BehaviorControl/LxCharacterBehaviorControlComponent.h"
 
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
 
@@ -124,7 +125,7 @@ void ULxAnimInstanceBase::NativeUpdateAnimation(float DeltaSeconds)
 	}
 	if (m_pCharacter)
 	{
-		if (const ULxCharacterBehaviorControlComponent* Behavior = m_pCharacter->GetCharacterBehaviorControlComponent())
+		if (const ULxCharacterDataTransactionComponent* Behavior = m_pCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>())
 		{
 			CurrentMotionType = Behavior->GetCurrentMotionType();
 			if (CurrentActionAnimationType == ELxCharacterMotionType::None)
@@ -202,4 +203,40 @@ bool ULxAnimInstanceBase::MatchesMotion(bool bAttackChannel, ELxCharacterMotionT
 	return MotionType != ELxCharacterMotionType::None
 		&& MotionType == (bAttackChannel ? AttackMotionType : BaseMotionType)
 		&& (!bAttackChannel || !SkillId.IsValid() || SkillId == CurrentAttackSkillId);
+}
+
+void ULxAnimInstanceBase::ApplyPlayback(const FLxMotionPlayback& Playback, bool bAction, bool bRestart)
+{
+	if (bAction)
+	{
+		if (Playback.bApplyRootMotion)
+		{
+			if (!PreviousRootMode.IsSet()) PreviousRootMode = RootMotionMode.GetValue();
+			SetRootMotionMode(Playback.Asset && Playback.Asset->IsA<UAnimMontage>()
+				? ERootMotionMode::RootMotionFromMontagesOnly : ERootMotionMode::RootMotionFromEverything);
+		}
+		else if (PreviousRootMode.IsSet())
+		{
+			SetRootMotionMode(PreviousRootMode.GetValue());
+			PreviousRootMode.Reset();
+		}
+		ActionPlayback = Playback;
+		if (bRestart) ApplyActionAnimationSignal(Playback.Signal);
+		else
+		{
+			CurrentActionAnimationSignal = Playback.Signal;
+			CurrentActionAnimationPlayRate = Playback.Signal.PlayRate;
+			CurrentActionAnimationType = AttackMotionType = Playback.Signal.AnimationType;
+			CurrentAttackSkillId = Playback.Signal.SkillId;
+			bCurrentActionAnimationLoop = Playback.Signal.bLoop;
+			bShouldBlendActionAnimation = AttackMotionType != ELxCharacterMotionType::None;
+		}
+		if (Playback.Asset || Playback.bBlocked) CurrentActionAnimationAsset = Playback.Asset;
+	}
+	else
+	{
+		BasePlayback = Playback;
+		ApplyBaseAnimationSignal(Playback.Signal);
+		if (Playback.Asset || Playback.bBlocked) CurrentBaseAnimationAsset = Playback.Asset;
+	}
 }

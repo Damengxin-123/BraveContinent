@@ -1,4 +1,7 @@
 #include "LxRuneAssemblerWidget.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxARPG/LxSource/UI/Interaction/LxInteractionUIManager.h"
+#include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
 
 #include "Blueprint/DragDropOperation.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
@@ -19,7 +22,6 @@
 #include "InputCoreTypes.h"
 #include "LxARPG/LxSource/Model/Skill/DataType/LxSkillFlowAsset.h"
 #include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxRuneSkillCompiler.h"
-#include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkillBackpackComponent.h"
 #include "LxARPG/LxSource/UI/Manager/LxUIManager.h"
 
 void ULxRuneSlotWidget::Configure(ULxRuneAssemblerWidget* InAssembler, FName InRune, const FText& Label,
@@ -182,16 +184,14 @@ bool ULxRuneSlotWidget::NativeOnDrop(const FGeometry& Geometry, const FDragDropE
 		&& Assembler->PlaceRune(Source->Rune, Stage, Modifier);
 }
 
-bool ULxRuneAssemblerWidget::BeginAssembly(ULxSkillBackpackModule* InBackpack, FGuid EditId)
+bool ULxRuneAssemblerWidget::BeginAssembly(ULxCharacterDataTransactionComponent* InBackpack, FGuid EditId)
 {
 	if (!InBackpack) return false;
 	ActiveStage = INDEX_NONE;
 	Draft = FLxRuneSkillRecipe();
 	if (EditId.IsValid())
 	{
-		const FLxRuneSkillRecipe* Recipe = InBackpack->FindRuneRecipe(EditId);
-		if (!Recipe) return false;
-		Draft = *Recipe;
+		if (!InBackpack->FindRuneRecipe(EditId, Draft)) return false;
 		ActiveStage = Draft.Stages.IsEmpty() ? INDEX_NONE : 0;
 	}
 	Backpack = InBackpack;
@@ -210,7 +210,7 @@ void ULxRuneAssemblerWidget::NativeConstruct()
 	RuneClose->OnClicked.AddUniqueDynamic(this, &ThisClass::CloseUIDisplay);
 	if (Backpack)
 	{
-		Backpack->OnRuneSkillSubmitted.AddUObject(this, &ThisClass::OnSkillSubmitted);
+		Backpack->OnRuneSkillSubmitted.AddUniqueDynamic(this, &ThisClass::OnSkillSubmitted);
 		Backpack->OnDataChange.AddUObject(this, &ThisClass::RefreshLearnedRunes);
 	}
 	RefreshLearnedRunes();
@@ -228,7 +228,12 @@ void ULxRuneAssemblerWidget::NativeDestruct()
 
 void ULxRuneAssemblerWidget::CloseUIDisplay()
 {
-	if (auto* Manager = GetOwningUIManager()) Manager->UnmountRoleWindow(this);
+	if (auto* Manager = GetOwningUIManager())
+	{
+		auto* Interaction = Manager->GetInteractionUIManager();
+		if (Interaction && Interaction->IsActiveFunctionPageWidget(this)) Interaction->CloseFunctionPage();
+		else Manager->UnmountRoleWindow(this);
+	}
 	else RemoveFromParent();
 }
 
@@ -271,7 +276,7 @@ bool ULxRuneAssemblerWidget::CanPlaceRune(FName Rune, int32 Stage, int32 Modifie
 {
 	if (PendingRequest.IsValid() || !FindLearned(Rune) || Stage < 0 || Stage >= LxRuneSkill::MaxStages) return false;
 	if (Modifier == INDEX_NONE) return Stage <= Draft.Stages.Num() && LxRuneSkill::IsEffect(Rune);
-	return Draft.Stages.IsValidIndex(Stage) && Modifier >= 0 && Modifier < LxRuneSkill::MaxModifiers
+	return Draft.Stages.IsValidIndex(Stage) && Modifier >= 0 && Modifier < (Backpack ? Backpack->GetRuneModifierLimit() : LxRuneSkill::MaxModifiers)
 		&& Modifier <= Draft.Stages[Stage].Modifiers.Num() && LxRuneSkill::IsCompatible(Rune, Draft.Stages[Stage].Effect);
 }
 
@@ -324,10 +329,8 @@ bool ULxRuneAssemblerWidget::RemoveRune(int32 Stage, int32 Modifier)
 
 void ULxRuneAssemblerWidget::RefreshLearnedRunes()
 {
-	if (!Backpack) return;
-	Learned = Backpack->GetLearnedRunes();
-	RefreshRuneList();
-	RefreshStages();
+	Learned = Backpack ? Backpack->GetLearnedRunes() : TArray<FLxRuneDisplayData>();
+	RequestUIRefresh();
 }
 
 void ULxRuneAssemblerWidget::RefreshRuneList()
@@ -343,7 +346,8 @@ void ULxRuneAssemblerWidget::RefreshRuneList()
 	int32 TileIndex = 0;
 	for (const FLxRuneDisplayData& Rune : Learned)
 	{
-		if (Rune.Category != Category) continue;
+		if (Rune.Category != Category
+			&& !(Category == ELxRuneCategory::EffectModifier && Rune.Category == ELxRuneCategory::Production)) continue;
 		if (auto* TileWidget = CreateSlot(Rune.Id, FText::GetEmpty(), INDEX_NONE, INDEX_NONE))
 		{
 			auto* GridSlot = Grid->AddChildToUniformGrid(TileWidget, TileIndex / 2, TileIndex % 2);
@@ -400,7 +404,8 @@ void ULxRuneAssemblerWidget::RefreshStages()
 			ArrowSlot->SetPadding(FMargin(2.00f, 19.00f, 2.00f, 0.00f));
 		}
 		if (!Stage) continue;
-		const int32 NumModifiers = FMath::Min(Stage->Modifiers.Num() + 1, LxRuneSkill::MaxModifiers);
+		const int32 Limit = Backpack ? Backpack->GetRuneModifierLimit() : LxRuneSkill::MaxModifiers;
+		const int32 NumModifiers = FMath::Max(Stage->Modifiers.Num(), FMath::Min(Stage->Modifiers.Num() + 1, Limit));
 		for (int32 Modifier = 0; Modifier < NumModifiers; ++Modifier)
 		{
 			const FName Id = Stage->Modifiers.IsValidIndex(Modifier) ? Stage->Modifiers[Modifier] : NAME_None;
@@ -421,8 +426,8 @@ void ULxRuneAssemblerWidget::CompilePreview()
 {
 	PreviewDescription = FText::GetEmpty();
 	const TArray<FName>& LearnedIds = Backpack->GetRuneBook().Learned;
-	const ULxSkillFlowAsset* Flow = LxRuneSkill::Validate(Draft, LearnedIds, false, PreviewError)
-		? LxRuneSkill::Compile(this, Draft, PreviewDescription, PreviewError) : nullptr;
+	const ULxSkillFlowAsset* Flow = LxRuneSkill::Validate(Draft, LearnedIds, false, PreviewError, Backpack->GetRuneModifierLimit())
+		? LxRuneSkill::Compile(this, Draft, PreviewDescription, PreviewError, Cast<ALxPlayerCharacter>(GetOwningPlayerPawn())) : nullptr;
 	bPreviewValid = Flow != nullptr;
 	PreviewMana = Flow ? Flow->GetManaCostForRelease() : 0.00f;
 	if (Draft.Stages.IsEmpty())
@@ -432,7 +437,7 @@ void ULxRuneAssemblerWidget::CompilePreview()
 void ULxRuneAssemblerWidget::RefreshPreview()
 {
 	FText Error = PreviewError;
-	const bool bReady = bPreviewValid && LxRuneSkill::Validate(Draft, Backpack->GetRuneBook().Learned, true, Error);
+	const bool bReady = bPreviewValid && LxRuneSkill::Validate(Draft, Backpack->GetRuneBook().Learned, true, Error, Backpack->GetRuneModifierLimit());
 	RuneSummary->SetText(PreviewDescription);
 	const int32 Cost = Backpack->CrystalCost(Draft);
 	const int64 Balance = Backpack->CrystalBalance();
@@ -467,4 +472,12 @@ void ULxRuneAssemblerWidget::OnSkillSubmitted(FGuid RequestId, const FText& Erro
 	}
 	RefreshPreview();
 	RuneError->SetText(Error);
+}
+
+void ULxRuneAssemblerWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	if (!Backpack) return;
+	RefreshRuneList();
+	RefreshStages();
 }

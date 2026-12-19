@@ -1,7 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
+#include "LxARPG/LxSource/Systems/SaveSystem/LxSaveProfiles.h"
 #include "LxWorldSavePanelWidget.generated.h"
 
 class UButton;
@@ -14,9 +15,28 @@ class ULxWorldSaveEntryWidget;
 
 /** 地图存档窗口的业务状态，布局全部由控件蓝图子类提供。 */
 UCLASS(Blueprintable, BlueprintType, DisplayName="地图存档选择逻辑")
-class LXARPG_API ULxWorldSavePanelWidget : public UUserWidget
+class LXARPG_API ULxWorldSavePanelWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
+
+private:
+	/** 最新地图存档目录的快照。 */
+	UPROPERTY(Transient)
+	TArray<FLxSaveProfile> ProfilesSnapshot;
+	/** 最新选中的存档唯一标识。 */
+	FGuid SelectedSaveID;
+	/** 改变读取或选择状态时显示的文字。 */
+	FText SaveStatusSnapshot;
+	/** 存档页面当前允许操作。 */
+	bool bSaveSelectionEnabled = false;
+	/** 当前配置允许从选中存档启动。 */
+	bool bStartFromSaveEnabled = false;
+
+
+private:
+	/** 应用地图存档列表及当前选择。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
 public:
 	/** 连接主菜单流程并同步地图列表，不暴露任何角色管理入口。 */
 	UFUNCTION(BlueprintCallable, Category="存档界面|数据", DisplayName="连接主菜单存档流程")

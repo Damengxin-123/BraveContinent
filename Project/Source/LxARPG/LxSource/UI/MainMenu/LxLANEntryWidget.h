@@ -1,14 +1,14 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxARPG/LxSource/Systems/LAN/LxLANSubsystem.h"
 #include "LxARPG/LxSource/Systems/MainMenu/LxAccountSyncSubsystem.h"
 #include "LxLANEntryWidget.generated.h"
 
 /** 主机发现条目与访客管理条目共用业务基类，布局由蓝图制作。 */
 UCLASS(Abstract, Blueprintable, DisplayName="局域网列表条目")
-class LXARPG_API ULxLANEntryWidget : public UUserWidget
+class LXARPG_API ULxLANEntryWidget : public ULxScreenWidget
 {
     GENERATED_BODY()
 public:

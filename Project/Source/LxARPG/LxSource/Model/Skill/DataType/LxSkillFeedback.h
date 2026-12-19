@@ -13,7 +13,8 @@ enum class ELxEquipmentTrigger : uint8
 	Hit UMETA(DisplayName="命中角色"),
 	Critical UMETA(DisplayName="造成暴击伤害"),
 	TargetKind UMETA(DisplayName="命中指定种类"),
-	DistinctTargets UMETA(DisplayName="命中不同目标数达到阈值")
+	DistinctTargets UMETA(DisplayName="命中不同目标数达到阈值"),
+	Cast UMETA(DisplayName="释放技能")
 };
 
 /** 施法者收到的一次命中、有效暴击或整次打空反馈。 */
@@ -30,7 +31,7 @@ struct FLxSkillFeedback
 	UPROPERTY(BlueprintReadOnly, Category="技能反馈", DisplayName="技能标签")
 	FGameplayTag SkillId;
 
-	/** 本次通知为命中、暴击或未命中。 */
+	/** 本次通知为正式释放、命中、暴击或未命中。 */
 	UPROPERTY(BlueprintReadOnly, Category="技能反馈", DisplayName="反馈类型")
 	ELxEquipmentTrigger Event = ELxEquipmentTrigger::Hit;
 

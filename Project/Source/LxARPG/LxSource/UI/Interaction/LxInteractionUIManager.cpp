@@ -1,4 +1,6 @@
 #include "LxInteractionUIManager.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxARPG/LxSource/UI/SkillBackpack/LxRuneAssemblerWidget.h"
 #include "LxARPG/LxSource/UI/Manager/LxTogglePanelUIManager.h"
 #include "LxARPG/LxSource/UI/Crafting/LxEquipmentCraftingWidget.h"
 #include "LxARPG/LxSource/UI/Crafting/LxItemCraftingWidget.h"
@@ -56,7 +58,7 @@ void ULxInteractionUIManager::SetPlayerInteractionComponent(ULxPlayerInteraction
 
 void ULxInteractionUIManager::SetPlayerCharacter(ALxPlayerCharacter* InPlayerCharacter)
 {
-	SetPlayerInteractionComponent(InPlayerCharacter ? InPlayerCharacter->GetPlayerInteractionComponent() : nullptr);
+	SetPlayerInteractionComponent(InPlayerCharacter ? ULxCharacterDataTransactionComponent::InteractionContext(InPlayerCharacter) : nullptr);
 }
 
 void ULxInteractionUIManager::RegisterEntranceWidget(ULxInteractionEntranceWidget* InEntranceWidget)
@@ -151,12 +153,17 @@ bool ULxInteractionUIManager::OpenFunctionPage(ULxFunctionPageInteractionCompone
 	HandleFunctionPageInteractionCancelled();
 	ULxUIBaseObject* NewPage = CreateWidget<ULxUIBaseObject>(LocalController, InFeature->GetPageWidgetClass());
 	if (!NewPage) return false;
+	if (auto* Assembler = Cast<ULxRuneAssemblerWidget>(NewPage))
+	{
+		auto* Character = InPlayerInteractionComponent->GetPlayerCharacter();
+		if (!Character || !Assembler->BeginAssembly(Character->FindComponentByClass<ULxCharacterDataTransactionComponent>(), FGuid())) return false;
+	}
 	FunctionPageFeature = InFeature;
 	FunctionPageWidget = NewPage;
     if (InFeature->IsEquipmentCraftingPage())
     {
         ALxPlayerCharacter* Player = InPlayerInteractionComponent->GetPlayerCharacter();
-        ULxItemManufacturingComponent* Component = Player ? Player->GetItemManufacturingComponent() : nullptr;
+        ULxManagedManufacturingModule* Component = Player ? ULxCharacterDataTransactionComponent::CraftContext(Player) : nullptr;
         ULxManufacturingUIManager* Layer = OwningUIManager->GetManufacturingUIManager();
         auto* CraftPage = Cast<ULxEquipmentCraftingWidget>(NewPage);
         if (!Component || !Layer || !CraftPage || !Component->BeginEquipmentService(InFeature)

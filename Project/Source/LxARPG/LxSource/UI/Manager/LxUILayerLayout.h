@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxUIManagerTypes.h"
 #include "LxUILayerLayout.generated.h"
 
@@ -11,7 +11,7 @@ class ULxUIManager;
 
 /** 分层布局蓝图的基类。设计器编辑坐标，运行时由总布局器委托现有子管理器控制界面。 */
 UCLASS(Blueprintable, meta=(DisplayName="分层UI布局器"), HideCategories=(Input, Interaction, Navigation))
-class LXARPG_API ULxUILayerLayout : public UUserWidget
+class LXARPG_API ULxUILayerLayout : public ULxScreenWidget
 {
 	GENERATED_BODY()
 

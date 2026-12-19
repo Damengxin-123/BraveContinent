@@ -1,12 +1,11 @@
 #include "LxTradeContainerInteractionComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxRuneEconomy.h"
-#include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkillBackpackComponent.h"
 #include "LxARPG/LxSource/Systems/SaveSystem/LxInteractionSaveData.h"
 #include "LxARPG/LxSource/Systems/SaveSystem/LxInteractionSaveHelpers.h"
 
 #include "GameFramework/Actor.h"
 #include "LxARPG/LxSource/Model/PlayerControl/Logic/LxPlayerInteractionModule.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ItemBase/LxItemBase.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
@@ -14,7 +13,6 @@
 #include "Net/UnrealNetwork.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Equipment/LxEquipment.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ConstData/LxItemConstData.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterBackpackComponent.h"
 #include "LxARPG/LxSource/Model/Item/Logic/LxSafeItemOperations.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -30,7 +28,7 @@ namespace
 		return FMath::DivideAndRoundUp(FMath::Max(1, ItemCount), SlotsPerGroup) * SlotsPerGroup;
 	}
 
-	ALxPlayerController* GetPlayerControllerFromDataTransfer(ULxCharacterDataTransferComponent* DataTransferComponent)
+	ALxPlayerController* GetPlayerControllerFromTransaction(ULxCharacterDataTransactionComponent* DataTransferComponent)
 	{
 		const ALxBaseCharacter* OwnerCharacter = DataTransferComponent ? Cast<ALxBaseCharacter>(DataTransferComponent->GetOwner()) : nullptr;
 		return OwnerCharacter ? Cast<ALxPlayerController>(OwnerCharacter->GetController()) : nullptr;
@@ -51,11 +49,18 @@ namespace
 		int32 FinalCount = 0;
 	};
 
+	/** 使用真实背包槽的宿主创建物品，保证容器锁、物品归属和复制一致。 */
+	UObject* BackpackStorage(ULxCharacterDataTransactionComponent* Data)
+	{
+		auto* Slot = Data ? Data->GetBackpackSlotAt(0) : nullptr;
+		return Slot && Data->OwnsBackpackSlot(Slot) ? Slot->GetOuter() : nullptr;
+	}
+
 	/** 商品、金币和背包槽位共同组成的全量交易计划。 */
 	struct FAtomicTradePlan
 	{
-		/** 真实背包模块；负责最终的一次批量刷新。 */
-		ULxCharacterBackpackModule* Backpack = nullptr;
+		/** 通过角色事务接口提交背包变动并批量刷新。 */
+		ULxCharacterDataTransactionComponent* Backpack = nullptr;
 		/** 参与背包事务的商人或兑换交互对象。 */
 		UObject* OperationOwner = nullptr;
 		/** 所有背包槽位和本次商品槽位的完整最终状态。 */
@@ -64,18 +69,18 @@ namespace
 		ULxItemBase* MigratingItem = nullptr;
 
 		/** 采集真实槽位，拒绝忙碌容器、错误格子和重复对象引用。 */
-		bool Initialize(UObject* InOperationOwner, ULxCharacterBackpackModule* InBackpack, bool bReadOnly = false)
+		bool Initialize(UObject* InOperationOwner, ULxCharacterDataTransactionComponent* InBackpack, bool bReadOnly = false)
 		{
 			OperationOwner = InOperationOwner;
 			Backpack = InBackpack;
-			if (!OperationOwner || !Backpack || (!bReadOnly && (LxSafeItemOperations::IsContainerBusy(OperationOwner)
+			if (!OperationOwner || !BackpackStorage(Backpack) || (!bReadOnly && (LxSafeItemOperations::IsContainerBusy(OperationOwner)
 				|| LxSafeItemOperations::IsContainerBusy(Backpack)))) return false;
 			TSet<ULxItemSlotData*> Slots;
 			TSet<ULxItemBase*> Items;
 			for (ULxItemSlotData* Slot : Backpack->GetAllItems())
 			{
 				if (!Slot || Slot->GetSlotType() != ELxItemSlotType::Backpack
-					|| Slot->GetTypedOuter<ULxCharacterBackpackModule>() != Backpack || Slots.Contains(Slot)
+					|| !Backpack->OwnsBackpackSlot(Slot) || Slots.Contains(Slot)
 					|| (!bReadOnly && LxSafeItemOperations::IsSlotBusy(Slot))) return false;
 				Slots.Add(Slot);
 				ULxItemBase* Item = Slot->GetItem();
@@ -134,7 +139,7 @@ namespace
 			{
 				FLxItemSaveRecord Single = Record;
 				Single.ItemCount = 1;
-				CreatedPrototype.Reset(LxItemSaveData::CreateItem(Backpack, Single));
+				CreatedPrototype.Reset(LxItemSaveData::CreateItem(BackpackStorage(Backpack), Single));
 				Prototype = CreatedPrototype.Get();
 			}
 			if (!LxSafeItemOperations::IsSupportedItem(Prototype) || Record.ItemCount <= 0) return false;
@@ -166,7 +171,7 @@ namespace
 				{
 					FLxItemSaveRecord NewRecord = Record;
 					NewRecord.ItemCount = Added;
-					State.FinalItem.Reset(LxItemSaveData::CreateItem(Backpack, NewRecord));
+					State.FinalItem.Reset(LxItemSaveData::CreateItem(BackpackStorage(Backpack), NewRecord));
 					if (!State.FinalItem || !State.FinalItem->CanSetItemCountSafely(Added)) return false;
 				}
 				State.FinalCount = Added;
@@ -212,11 +217,11 @@ namespace
 				bool bPlacedOriginal = false;
 				for (const FTradeSlotState& State : States)
 					bPlacedOriginal |= State.Slot->GetSlotType() == ELxItemSlotType::Backpack && State.FinalItem.Get() == MigratingItem;
-				if (bPlacedOriginal && MigratingItem->GetOuter() != Backpack)
+				if (bPlacedOriginal && MigratingItem->GetOuter() != BackpackStorage(Backpack))
 				{
 					constexpr ERenameFlags Flags = REN_DontCreateRedirectors | REN_NonTransactional | REN_DoNotDirty;
-					if (!MigratingItem->Rename(nullptr, Backpack, Flags | REN_Test)
-						|| !MigratingItem->Rename(nullptr, Backpack, Flags)) return false;
+					if (!MigratingItem->Rename(nullptr, BackpackStorage(Backpack), Flags | REN_Test)
+						|| !MigratingItem->Rename(nullptr, BackpackStorage(Backpack), Flags)) return false;
 				}
 			}
 			// 世界物品变更计划无迁移实例，此时所有失败检查已完成。
@@ -250,16 +255,8 @@ namespace
 		}
 	};
 
-	/** 从中转组件查询其真实背包，拒绝把其他角色的槽位带入买卖。 */
-	ULxCharacterBackpackModule* GetTradeBackpack(ULxCharacterDataTransferComponent* DataTransfer)
-	{
-		TArray<ULxItemSlotData*> Slots;
-		if (DataTransfer) DataTransfer->GetAllBackpackItems(Slots);
-		return Slots.IsEmpty() || !Slots[0] ? nullptr : Slots[0]->GetTypedOuter<ULxCharacterBackpackModule>();
-	}
-
 	/** 根据实际购买数量、价格和有限库存构建完整计划；零数量沿用整组购买。 */
-	bool BuildPurchasePlan(ULxTradeContainerInteractionComponent* Trade, ULxCharacterBackpackModule* Backpack,
+	bool BuildPurchasePlan(ULxTradeContainerInteractionComponent* Trade, ULxCharacterDataTransactionComponent* Backpack,
 		ULxItemSlotData* TradeSlot, ULxItemSlotData* TargetSlot, FGameplayTag GoldID, FAtomicTradePlan& Plan, bool bReadOnly = false, int32 PurchaseCount = 0)
 	{
 		if (!Trade || !TradeSlot || Trade->GetTradeSlotAt(TradeSlot->GetSlotIndex()) != TradeSlot
@@ -268,14 +265,17 @@ namespace
 		const FName Lesson = LxRuneEconomy::ReadScroll(TradeSlot->GetItem()->ItemIDTag());
 		if (!Lesson.IsNone())
 		{
-			const auto* Character = Backpack->GetCharacterOwner();
-			const auto* Skills = Character ? Character->GetSkillBackpackComponent() : nullptr;
-			if (!Skills || Skills->GetRuneBook().Learned.Contains(Lesson)
+			if (!Cast<ALxBaseCharacter>(Backpack->GetOwner()) || Backpack->GetRuneBook().Learned.Contains(Lesson)
 				|| Backpack->CheckHaveItemList({FLxItemQuote(TradeSlot->GetItem()->ItemIDTag(), 1)})) return false;
 		}
-		if (TargetSlot && !Backpack->GetAllItems().Contains(TargetSlot)) return false;
+		// 计划已逐槽核对背包归属。复用同一批快照，避免再次复制全部槽位。
+		bool bHasTarget = TargetSlot == nullptr;
 		for (const FTradeSlotState& State : Plan.States)
+		{
 			if (State.OriginalItem.Get() == TradeSlot->GetItem()) return false;
+			bHasTarget |= State.Slot.Get() == TargetSlot;
+		}
+		if (!bHasTarget) return false;
 		const int32 StockCount = TradeSlot->GetItem()->ItemCount();
 		if (PurchaseCount < 0 || PurchaseCount > StockCount) return false;
 		const int32 Count = PurchaseCount == 0 ? StockCount : PurchaseCount;
@@ -303,7 +303,7 @@ namespace
 	}
 
 	/** 将待出售格子在虚拟计划中释放，再完整规划金币收入的堆叠与空格。 */
-	bool BuildSalePlan(ULxTradeContainerInteractionComponent* Trade, ULxCharacterBackpackModule* Backpack,
+	bool BuildSalePlan(ULxTradeContainerInteractionComponent* Trade, ULxCharacterDataTransactionComponent* Backpack,
 		ULxItemSlotData* Source, FGameplayTag GoldID, FAtomicTradePlan& Plan)
 	{
 		if (!Source || Source->GetSlotType() != ELxItemSlotType::Backpack || !Source->ItemIsLeave()
@@ -320,7 +320,7 @@ namespace
 				break;
 			}
 		if (!bFound) return false;
-		TStrongObjectPtr<ULxItemBase> Gold(ULxItemBase::CreateItemObject(Backpack, FLxItemQuote(GoldID, 1)));
+		TStrongObjectPtr<ULxItemBase> Gold(ULxItemBase::CreateItemObject(BackpackStorage(Backpack), FLxItemQuote(GoldID, 1)));
 		FLxItemSaveRecord GoldRecord;
 		if (!LxItemSaveData::CaptureItem(Gold.Get(), GoldRecord) || !LxSafeItemOperations::IsSupportedItem(Gold.Get())) return false;
 		GoldRecord.ItemCount = Price;
@@ -343,7 +343,7 @@ namespace
 				if (State.FinalItem || !State.Slot->ItemIsEnter() || !Reward.ItemIDTag.MatchesTag(State.Slot->GetItemTypeTag())) continue;
 				if (!bReadOnly)
 				{
-					State.FinalItem.Reset(ULxItemBase::CreateItemObject(Backpack, FLxItemQuote(Reward.ItemIDTag, 1)));
+					State.FinalItem.Reset(ULxItemBase::CreateItemObject(BackpackStorage(Backpack), FLxItemQuote(Reward.ItemIDTag, 1)));
 					if (!LxSafeItemOperations::IsSupportedItem(State.FinalItem.Get())) return false;
 					State.FinalCount = 1;
 				}
@@ -351,7 +351,7 @@ namespace
 			}
 			return false;
 		}
-		TStrongObjectPtr<ULxItemBase> Item(ULxItemBase::CreateItemObject(Backpack, FLxItemQuote(Reward.ItemIDTag, 1)));
+		TStrongObjectPtr<ULxItemBase> Item(ULxItemBase::CreateItemObject(BackpackStorage(Backpack), FLxItemQuote(Reward.ItemIDTag, 1)));
 		FLxItemSaveRecord Record;
 		if (!LxSafeItemOperations::IsSupportedItem(Item.Get()) || !LxItemSaveData::CaptureItem(Item.Get(), Record)) return false;
 		Record.ItemCount = Reward.ItemCount;
@@ -359,7 +359,7 @@ namespace
 	}
 
 	/** 制作先预扣材料，允许成品利用这一步腾出的格子。 */
-	bool BuildExchangePlan(UObject* OperationOwner, ULxCharacterBackpackModule* Backpack,
+	bool BuildExchangePlan(UObject* OperationOwner, ULxCharacterDataTransactionComponent* Backpack,
 		const TArray<FLxItemQuote>& Costs, const FLxItemQuote& Reward, FAtomicTradePlan& Plan, bool bReadOnly)
 	{
 		if (Costs.IsEmpty() || !Plan.Initialize(OperationOwner, Backpack, bReadOnly)) return false;
@@ -369,18 +369,34 @@ namespace
 	}
 }
 
-bool LxSafeItemOperations::GrantBackpackItems(UObject* Owner, ULxCharacterBackpackModule* Backpack,
+bool LxSafeItemOperations::GrantBackpackItems(UObject* Owner, ULxCharacterDataTransactionComponent* Backpack,
 	const TArray<FLxItemQuote>& Rewards)
 {
-	if (!Backpack || !Backpack->GetOwner() || !Backpack->GetOwner()->HasAuthority()) return false;
+	return ExchangeBackpackRewards(Owner, Backpack, Rewards, 0, [](FGameplayTag) { return false; });
+}
+
+bool LxSafeItemOperations::ExchangeBackpackRewards(UObject* Owner, ULxCharacterDataTransactionComponent* Backpack,
+	const TArray<FLxItemQuote>& Rewards, int32 CostCount, TFunctionRef<bool(FGameplayTag)> MatchesCost)
+{
+	if (CostCount < 0 || !Backpack || !Backpack->GetOwner() || !Backpack->GetOwner()->HasAuthority()) return false;
 	FAtomicTradePlan Plan;
 	if (!Plan.Initialize(Owner, Backpack)) return false;
+	for (FTradeSlotState& State : Plan.States)
+	{
+		if (CostCount == 0) break;
+		if (!State.FinalItem || !State.Slot->ItemIsLeave() || !MatchesCost(State.FinalItem->ItemIDTag())) continue;
+		const int32 Taken = FMath::Min(CostCount, State.FinalCount);
+		State.FinalCount -= Taken;
+		CostCount -= Taken;
+		if (State.FinalCount == 0) State.FinalItem.Reset();
+	}
+	if (CostCount != 0) return false;
 	for (const auto& Reward : Rewards)
 		if (!PlanReward(Plan, Reward, false)) return false;
 	return Plan.Commit();
 }
 
-bool LxSafeItemOperations::CommitWorldItemChange(UObject* Owner, ULxCharacterBackpackModule* Backpack,
+bool LxSafeItemOperations::CommitWorldItemChange(UObject* Owner, ULxCharacterDataTransactionComponent* Backpack,
 	const FLxItemQuote& Item, bool bGrant, TFunctionRef<bool()> SaveWorld)
 {
 	if (!Backpack || !Backpack->GetOwner() || !Backpack->GetOwner()->HasAuthority()
@@ -388,14 +404,14 @@ bool LxSafeItemOperations::CommitWorldItemChange(UObject* Owner, ULxCharacterBac
 	FAtomicTradePlan Plan;
 	if (!Plan.Initialize(Owner, Backpack)) return false;
 	if (!bGrant) return Plan.RemoveItem(Item.ItemIDTag, Item.ItemCount) && Plan.Commit(SaveWorld);
-	TStrongObjectPtr<ULxItemBase> Sample(ULxItemBase::CreateItemObject(Backpack, FLxItemQuote(Item.ItemIDTag, 1)));
+	TStrongObjectPtr<ULxItemBase> Sample(ULxItemBase::CreateItemObject(BackpackStorage(Backpack), FLxItemQuote(Item.ItemIDTag, 1)));
 	FLxItemSaveRecord Record;
 	if (!IsSupportedItem(Sample.Get()) || !LxItemSaveData::CaptureItem(Sample.Get(), Record)) return false;
 	Record.ItemCount = Item.ItemCount;
 	return Plan.AddRecord(Record) && Plan.Commit(SaveWorld);
 }
 
-bool LxSafeItemOperations::SpendBackpackItems(UObject* Owner, ULxCharacterBackpackModule* Backpack,
+bool LxSafeItemOperations::SpendBackpackItems(UObject* Owner, ULxCharacterDataTransactionComponent* Backpack,
 	const TArray<FLxItemQuote>& Costs)
 {
 	if (!Backpack || !Backpack->GetOwner() || !Backpack->GetOwner()->HasAuthority() || Costs.IsEmpty()) return false;
@@ -406,14 +422,14 @@ bool LxSafeItemOperations::SpendBackpackItems(UObject* Owner, ULxCharacterBackpa
 	return Plan.Commit();
 }
 
-bool LxSafeItemOperations::CanExchangeBackpackItems(UObject* OperationOwner, ULxCharacterBackpackModule* Backpack,
+bool LxSafeItemOperations::CanExchangeBackpackItems(UObject* OperationOwner, ULxCharacterDataTransactionComponent* Backpack,
 	const TArray<FLxItemQuote>& Costs, const FLxItemQuote& Reward)
 {
 	FAtomicTradePlan Plan;
 	return BuildExchangePlan(OperationOwner, Backpack, Costs, Reward, Plan, true);
 }
 
-bool LxSafeItemOperations::ExchangeBackpackItems(UObject* OperationOwner, ULxCharacterBackpackModule* Backpack,
+bool LxSafeItemOperations::ExchangeBackpackItems(UObject* OperationOwner, ULxCharacterDataTransactionComponent* Backpack,
 	const TArray<FLxItemQuote>& Costs, const FLxItemQuote& Reward)
 {
 	if (!Backpack || !Backpack->GetOwner() || !Backpack->GetOwner()->HasAuthority()) return false;
@@ -491,7 +507,7 @@ bool ULxTradeContainerInteractionComponent::RestorePersistentData(const FLxInter
 	TArray<TObjectPtr<ULxItemSlotData>> RestoredSlots;
 	if (!LxInteractionSaveHelpers::BuildRestoredSlots(this, CurrentItems,
 		GetTradeDisplaySlotCount(TradeItemConfigs.Num()), ELxItemSlotType::Transaction, RestoredSlots)) return false;
-	UnbindPlayerDataTransfer();
+	UnbindPlayerTransaction();
 	TradeItemSlotList = MoveTemp(RestoredSlots);
 	bTradeContainerInitialized = true;
 	Super::RestorePersistentData(InRecord);
@@ -588,7 +604,7 @@ void ULxTradeContainerInteractionComponent::OnRep_ValueRates()
 
 void ULxTradeContainerInteractionComponent::OnShutdownInteractionFeature_Implementation()
 {
-	UnbindPlayerDataTransfer();
+	UnbindPlayerTransaction();
 	Super::OnShutdownInteractionFeature_Implementation();
 }
 
@@ -600,7 +616,7 @@ bool ULxTradeContainerInteractionComponent::ExecuteInteraction_Implementation(UL
 	}
 
 	const ALxBaseCharacter* OwnerCharacter = PlayerInteractionComponent ? Cast<ALxBaseCharacter>(PlayerInteractionComponent->GetOwner()) : nullptr;
-	BindPlayerDataTransfer(OwnerCharacter ? OwnerCharacter->GetCharacterDataTransferComponent() : nullptr);
+	BindPlayerTransaction(OwnerCharacter ? OwnerCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr);
 	SetTradeContainerState(ELxInteractionDataState::Interacting);
 	RefreshTradeSlots();
 	return true;
@@ -626,7 +642,7 @@ void ULxTradeContainerInteractionComponent::RefreshTradeSlots()
 	RebuildTradeItemList();
 	for (ULxItemSlotData* SlotData : TradeItemSlotList)
 	{
-		SlotData->SetCanTrade(CanBuyTradeSlot(SlotData, BoundDataTransferComponent));
+		SlotData->SetCanTrade(CanBuyTradeSlot(SlotData, BoundTransaction));
 	}
 
 	BroadcastTradeSlotsChanged();
@@ -639,25 +655,25 @@ void ULxTradeContainerInteractionComponent::SetTradeContainerState(ELxInteractio
 	SetInteractionState(InState);
 	if (InState != ELxInteractionDataState::Interacting)
 	{
-		UnbindPlayerDataTransfer();
+		UnbindPlayerTransaction();
 	}
 	OnTradeContainerStateChanged.Broadcast(GetInteractionState());
 }
 
-bool ULxTradeContainerInteractionComponent::CanBuyTradeSlot(ULxItemSlotData* TradeSlot, ULxCharacterDataTransferComponent* DataTransferComponent) const
+bool ULxTradeContainerInteractionComponent::CanBuyTradeSlot(ULxItemSlotData* TradeSlot, ULxCharacterDataTransactionComponent* DataTransferComponent) const
 {
 	FAtomicTradePlan Plan;
 	return BuildPurchasePlan(const_cast<ULxTradeContainerInteractionComponent*>(this),
-		GetTradeBackpack(DataTransferComponent), TradeSlot, nullptr, GoldItemIDTag, Plan, true);
+		DataTransferComponent, TradeSlot, nullptr, GoldItemIDTag, Plan, true);
 }
 
 bool ULxTradeContainerInteractionComponent::CanBuyTradeSlotCount(ULxItemSlotData* TradeSlot,
-	ULxCharacterDataTransferComponent* DataTransferComponent, int32 Count) const
+	ULxCharacterDataTransactionComponent* DataTransferComponent, int32 Count) const
 {
 	if (Count <= 0) return false;
 	FAtomicTradePlan Plan;
 	return BuildPurchasePlan(const_cast<ULxTradeContainerInteractionComponent*>(this),
-		GetTradeBackpack(DataTransferComponent), TradeSlot, nullptr, GoldItemIDTag, Plan, true, Count);
+		DataTransferComponent, TradeSlot, nullptr, GoldItemIDTag, Plan, true, Count);
 }
 
 ULxItemTransferTicket* ULxTradeContainerInteractionComponent::BeginSafeExtractTradeItem(int32 SlotIndex, FText& OutReason)
@@ -681,7 +697,7 @@ ULxItemTransferTicket* ULxTradeContainerInteractionComponent::BeginSafeExtractTr
 	return Ticket;
 }
 
-bool ULxTradeContainerInteractionComponent::CanBuyTradeItem(ULxCharacterBackpackModule* Backpack,
+bool ULxTradeContainerInteractionComponent::CanBuyTradeItem(ULxCharacterDataTransactionComponent* Backpack,
 	int32 TradeSlotIndex, FText& OutReason) const
 {
 	FAtomicTradePlan Plan;
@@ -695,30 +711,38 @@ bool ULxTradeContainerInteractionComponent::CanBuyTradeItem(ULxCharacterBackpack
 }
 
 bool ULxTradeContainerInteractionComponent::CanSellBackpackSlot(ULxItemSlotData* BackpackSlot,
-	ULxCharacterDataTransferComponent* DataTransferComponent) const
+	ULxCharacterDataTransactionComponent* DataTransferComponent) const
 {
 	FAtomicTradePlan Plan;
 	return BuildSalePlan(const_cast<ULxTradeContainerInteractionComponent*>(this),
-		GetTradeBackpack(DataTransferComponent), BackpackSlot, GoldItemIDTag, Plan);
+		DataTransferComponent, BackpackSlot, GoldItemIDTag, Plan);
 }
 
 bool ULxTradeContainerInteractionComponent::ExecuteAtomicPurchase(ULxItemSlotData* TradeSlot,
-	ULxItemSlotData* TargetSlot, ULxCharacterDataTransferComponent* DataTransferComponent, int32 PurchaseCount)
+	ULxItemSlotData* TargetSlot, ULxCharacterDataTransactionComponent* Backpack, int32 PurchaseCount)
 {
-	ULxCharacterBackpackModule* Backpack = GetTradeBackpack(DataTransferComponent);
 	if (!Backpack || (GetOwner() && !GetOwner()->HasAuthority())
 		|| (Backpack->GetOwner() && !Backpack->GetOwner()->HasAuthority())) return false;
 	FAtomicTradePlan Plan;
-	return BuildPurchasePlan(this, Backpack, TradeSlot, TargetSlot, GoldItemIDTag, Plan, false, PurchaseCount) && Plan.Commit();
+	if (!BuildPurchasePlan(this, Backpack, TradeSlot, TargetSlot, GoldItemIDTag, Plan, false, PurchaseCount)) return false;
+	auto* Product = TradeSlot->GetItem();
+	const FName Lesson = LxRuneEconomy::ReadScroll(Product->ItemIDTag());
+	const bool bPaid = CalculateStackTotalPrice(Product->ItemInformation().ItemSellPrice,
+		PurchaseCount > 0 ? PurchaseCount : Product->ItemCount(), GetTradeItemValueRate()) > 0;
+	if (!Plan.Commit()) return false;
+	if (!Lesson.IsNone() && bPaid)
+		if (auto* Character = Cast<ALxBaseCharacter>(Backpack->GetOwner()))
+			if (auto* Skills = Character->FindComponentByClass<ULxCharacterDataTransactionComponent>()) Skills->RecordPaidRunePurchase(Lesson);
+	return true;
 }
 
 bool ULxTradeContainerInteractionComponent::BuyTradeSlotCount(ULxItemSlotData* TradeSlot,
-	ULxCharacterDataTransferComponent* DataTransferComponent, int32 Count)
+	ULxCharacterDataTransactionComponent* DataTransferComponent, int32 Count)
 {
 	if (Count <= 0) return false;
 	if (AActor* OwnerActor = GetOwner(); OwnerActor && !OwnerActor->HasAuthority())
 	{
-		ALxPlayerController* PlayerController = GetPlayerControllerFromDataTransfer(DataTransferComponent);
+		ALxPlayerController* PlayerController = GetPlayerControllerFromTransaction(DataTransferComponent);
 		if (!PlayerController || !TradeSlot || GetTradeSlotAt(TradeSlot->GetSlotIndex()) != TradeSlot) return false;
 		PlayerController->ServerBuyTradeSlotCount(OwnerActor, GetRuntimeNodeIndex(), GetInteractionTreeRevision(), TradeSlot->GetSlotIndex(), Count);
 		return true;
@@ -726,11 +750,11 @@ bool ULxTradeContainerInteractionComponent::BuyTradeSlotCount(ULxItemSlotData* T
 	return ExecuteAtomicPurchase(TradeSlot, nullptr, DataTransferComponent, Count);
 }
 
-bool ULxTradeContainerInteractionComponent::BuyTradeSlot(ULxItemSlotData* TradeSlot, ULxCharacterDataTransferComponent* DataTransferComponent)
+bool ULxTradeContainerInteractionComponent::BuyTradeSlot(ULxItemSlotData* TradeSlot, ULxCharacterDataTransactionComponent* DataTransferComponent)
 {
 	if (AActor* OwnerActor = GetOwner(); OwnerActor && !OwnerActor->HasAuthority())
 	{
-		ALxPlayerController* PlayerController = GetPlayerControllerFromDataTransfer(DataTransferComponent);
+		ALxPlayerController* PlayerController = GetPlayerControllerFromTransaction(DataTransferComponent);
 		if (PlayerController == nullptr || TradeSlot == nullptr || TradeSlot->GetSlotIndex() == INDEX_NONE)
 		{
 			return false;
@@ -743,11 +767,11 @@ bool ULxTradeContainerInteractionComponent::BuyTradeSlot(ULxItemSlotData* TradeS
 	return ExecuteAtomicPurchase(TradeSlot, nullptr, DataTransferComponent);
 }
 
-bool ULxTradeContainerInteractionComponent::BuyTradeSlotToBackpackSlot(ULxItemSlotData* TradeSlot, ULxItemSlotData* TargetBackpackSlot, ULxCharacterDataTransferComponent* DataTransferComponent)
+bool ULxTradeContainerInteractionComponent::BuyTradeSlotToBackpackSlot(ULxItemSlotData* TradeSlot, ULxItemSlotData* TargetBackpackSlot, ULxCharacterDataTransactionComponent* DataTransferComponent)
 {
 	if (AActor* OwnerActor = GetOwner(); OwnerActor && !OwnerActor->HasAuthority())
 	{
-		ALxPlayerController* PlayerController = GetPlayerControllerFromDataTransfer(DataTransferComponent);
+		ALxPlayerController* PlayerController = GetPlayerControllerFromTransaction(DataTransferComponent);
 		if (PlayerController == nullptr
 			|| TradeSlot == nullptr
 			|| TargetBackpackSlot == nullptr
@@ -765,11 +789,11 @@ bool ULxTradeContainerInteractionComponent::BuyTradeSlotToBackpackSlot(ULxItemSl
 	return TargetBackpackSlot && ExecuteAtomicPurchase(TradeSlot, TargetBackpackSlot, DataTransferComponent);
 }
 
-bool ULxTradeContainerInteractionComponent::SellBackpackSlot(ULxItemSlotData* BackpackSlot, ULxCharacterDataTransferComponent* DataTransferComponent)
+bool ULxTradeContainerInteractionComponent::SellBackpackSlot(ULxItemSlotData* BackpackSlot, ULxCharacterDataTransactionComponent* DataTransferComponent)
 {
 	if (AActor* OwnerActor = GetOwner(); OwnerActor && !OwnerActor->HasAuthority())
 	{
-		ALxPlayerController* PlayerController = GetPlayerControllerFromDataTransfer(DataTransferComponent);
+		ALxPlayerController* PlayerController = GetPlayerControllerFromTransaction(DataTransferComponent);
 		if (PlayerController == nullptr || BackpackSlot == nullptr || BackpackSlot->GetSlotIndex() == INDEX_NONE)
 		{
 			return false;
@@ -780,10 +804,9 @@ bool ULxTradeContainerInteractionComponent::SellBackpackSlot(ULxItemSlotData* Ba
 		return true;
 	}
 
-	ULxCharacterBackpackModule* Backpack = GetTradeBackpack(DataTransferComponent);
-	if (!Backpack || (Backpack->GetOwner() && !Backpack->GetOwner()->HasAuthority())) return false;
+	if (!DataTransferComponent || (DataTransferComponent->GetOwner() && !DataTransferComponent->GetOwner()->HasAuthority())) return false;
 	FAtomicTradePlan Plan;
-	return BuildSalePlan(this, Backpack, BackpackSlot, GoldItemIDTag, Plan) && Plan.Commit();
+	return BuildSalePlan(this, DataTransferComponent, BackpackSlot, GoldItemIDTag, Plan) && Plan.Commit();
 }
 
 int32 ULxTradeContainerInteractionComponent::GetBackpackSlotSellPrice(ULxItemSlotData* BackpackSlot) const
@@ -978,61 +1001,28 @@ void ULxTradeContainerInteractionComponent::ApplyReplicatedTradeSlots()
 	RefreshTradeSlots();
 }
 
-FLxItemQuote ULxTradeContainerInteractionComponent::BuildItemQuoteFromSlot(ULxItemSlotData* SlotData) const
+void ULxTradeContainerInteractionComponent::BindPlayerTransaction(ULxCharacterDataTransactionComponent* InTransaction)
 {
-	if (!SlotData || !SlotData->IsValid() || !SlotData->GetItem())
-	{
-		return FLxItemQuote();
-	}
-
-	return FLxItemQuote(SlotData->GetItem()->ItemIDTag(), SlotData->GetItem()->ItemCount());
-}
-
-void ULxTradeContainerInteractionComponent::BindPlayerDataTransfer(ULxCharacterDataTransferComponent* DataTransferComponent)
-{
-	if (BoundDataTransferComponent == DataTransferComponent)
+	if (BoundTransaction == InTransaction)
 	{
 		return;
 	}
 
-	UnbindPlayerDataTransfer();
-	BoundDataTransferComponent = DataTransferComponent;
-	if (BoundDataTransferComponent)
+	UnbindPlayerTransaction();
+	BoundTransaction = InTransaction;
+	if (BoundTransaction)
 	{
-		BoundDataTransferComponent->OnBackpackItemChanged.AddUObject(this, &ULxTradeContainerInteractionComponent::HandlePlayerBackpackItemChanged);
+		BoundTransaction->OnBackpackItemChanged.AddUObject(this, &ULxTradeContainerInteractionComponent::HandlePlayerBackpackItemChanged);
 	}
 }
 
-void ULxTradeContainerInteractionComponent::UnbindPlayerDataTransfer()
+void ULxTradeContainerInteractionComponent::UnbindPlayerTransaction()
 {
-	if (BoundDataTransferComponent)
+	if (BoundTransaction)
 	{
-		BoundDataTransferComponent->OnBackpackItemChanged.RemoveAll(this);
+		BoundTransaction->OnBackpackItemChanged.RemoveAll(this);
 	}
-	BoundDataTransferComponent = nullptr;
-}
-
-bool ULxTradeContainerInteractionComponent::BuildTradeItemQuote(ULxItemSlotData* TradeSlot, FLxItemQuote& OutItemQuote) const
-{
-	if (TradeSlot == nullptr || !TradeSlot->IsValid() || TradeSlot->GetItem() == nullptr)
-	{
-		return false;
-	}
-
-	OutItemQuote = FLxItemQuote(TradeSlot->GetItem()->ItemIDTag(), TradeSlot->GetItem()->ItemCount());
-	return OutItemQuote.ItemIDTag.IsValid() && OutItemQuote.ItemCount > 0;
-}
-
-bool ULxTradeContainerInteractionComponent::BuildGoldCost(int32 Price, TArray<FLxItemQuote>& OutCostItemList) const
-{
-	OutCostItemList.Reset();
-	if (Price <= 0 || !GoldItemIDTag.IsValid())
-	{
-		return false;
-	}
-
-	OutCostItemList.Add(FLxItemQuote(GoldItemIDTag, Price));
-	return true;
+	BoundTransaction = nullptr;
 }
 
 int32 ULxTradeContainerInteractionComponent::CalculateItemPrice(ULxItemBase* Item, float ValueRate) const
@@ -1044,11 +1034,6 @@ int32 ULxTradeContainerInteractionComponent::CalculateItemPrice(ULxItemBase* Ite
 
 	const FLxItemInformationBase ItemInformation = Item->ItemInformation();
 	return CalculateStackTotalPrice(ItemInformation.ItemSellPrice, static_cast<int32>(Item->ItemCount()), ValueRate);
-}
-
-int32 ULxTradeContainerInteractionComponent::CalculateSlotPrice(ULxItemSlotData* Slot) const
-{
-	return Slot ? Slot->GetItemValue() : 0;
 }
 
 void ULxTradeContainerInteractionComponent::HandlePlayerBackpackItemChanged(const TArray<ULxItemSlotData*>& BackpackItems)

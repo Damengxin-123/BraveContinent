@@ -7,6 +7,8 @@
 #include "LxSingleRaySkillUnitActor.h"
 #include "LxBattleSkillUnits.generated.h"
 
+class ALxBaseCharacter;
+
 /** 对同一目标的减速与定身分别计时，结束后重新取当前角色属性。 */
 UCLASS()
 class LXARPG_API ULxSkillMovementRestriction : public UActorComponent
@@ -20,8 +22,8 @@ class LXARPG_API ULxSkillMovementRestriction : public UActorComponent
     {
         return Factor;
     }
-    /** 对目标施加或刷新本类控制。 */
-    static void Apply(ACharacter *Target, bool bRoot);
+    /** 对目标施加或刷新同档控制，保留原有定身和减速时长。 */
+    static void Apply(ACharacter *Target, bool bRoot, float SlowFactor = 0.50f, float SlowSeconds = 2.00f);
     /** 注册有独立到期时间的疾行增益，同类取最高倍率。 */
     static void ApplyHaste(ACharacter* Target, float Bonus, float Duration);
     /** 声明移动倍率的复制。 */
@@ -34,8 +36,8 @@ class LXARPG_API ULxSkillMovementRestriction : public UActorComponent
     void UpdateTimers();
     /** 服务端计算的合成倍率。 */
     UPROPERTY(ReplicatedUsing = RefreshSpeed) float Factor = 1.00f;
-    /** 减速到期世界时间（秒）。 */
-    double SlowUntil = 0.00;
+    /** 每档减速独立到期，合成时取当前最低移动倍率。 */
+    TMap<float, double> SlowExpiries;
     /** 定身到期世界时间（秒）。 */
     double RootUntil = 0.00;
     /** 各档疾行增益的到期时间。 */
@@ -146,4 +148,6 @@ class LXARPG_API ALxLightningRayUnit : public ALxSingleRaySkillUnitActor
   public:
     /** 放置朝向施法方向的射线胶囊与电弧外观。 */
     ALxLightningRayUnit();
+    /** 从武器重击的有效接触点引出至多两次雷弧。 */
+    static void EmitHammerChain(ALxBaseCharacter& Caster, const FLxSkillUnitResult& Hit);
 };

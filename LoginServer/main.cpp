@@ -281,6 +281,8 @@ namespace
 				"CREATE INDEX IF NOT EXISTS friends_by_high ON friends(high);"
 				"CREATE TABLE IF NOT EXISTS warehouses(account TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL,"
 				"slots TEXT NOT NULL, PRIMARY KEY(account,id));"
+				"CREATE TABLE IF NOT EXISTS world_environment(account TEXT NOT NULL,world TEXT NOT NULL,revision INTEGER NOT NULL,"
+				"writer TEXT NOT NULL,sequence INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(account,world));"
 				"CREATE TABLE IF NOT EXISTS host_locations(account TEXT NOT NULL, character TEXT NOT NULL, data TEXT NOT NULL,"
 				"PRIMARY KEY(account,character));"
 				"CREATE TABLE IF NOT EXISTS rewards(account TEXT NOT NULL, world TEXT NOT NULL, kind TEXT NOT NULL,"
@@ -362,6 +364,61 @@ namespace
 			SaveHostWorld(account, World);
 			Tx.Commit();
 			return Status;
+		}
+
+		/** 读取房主地图的环境快照与并发版本。 */
+		Snapshot Environment(const std::string& account, const std::string& world)
+		{
+			const std::lock_guard<std::mutex> Guard(Lock);
+			Statement Query(DB, "SELECT revision,data FROM world_environment WHERE account=? AND world=?");
+			Bind(Query,1,account);
+			Bind(Query,2,world);
+			const int Status = sqlite3_step(Query.Handle);
+			if (Status == SQLITE_DONE) return {};
+			if (Status != SQLITE_ROW) throw std::runtime_error(sqlite3_errmsg(DB));
+			return {sqlite3_column_int64(Query.Handle,0),Column(Query,1)};
+		}
+
+		/** 原子提交完整快照，允许同一房主的退出快照先于较旧的周期请求到达。 */
+		int PutEnvironment(const std::string& account, const std::string& world, std::int64_t base, const Json& body)
+		{
+			if (!body.is_object() || !body.contains("time") || !body["time"].is_object() ||
+				!body.contains("fronts") || !body["fronts"].is_array() || body["fronts"].size()>8 ||
+				!body.contains("sequence") || !body["sequence"].is_number() ||
+				body["sequence"].get<double>() != std::trunc(body["sequence"].get<double>()) ||
+				body["sequence"] < 1 || body["sequence"] > 2147483647 ||
+				Field(body,"writer").size()!=32 || !IsIdentifier(Field(body,"writer"))) return 400;
+			const auto& time = body["time"];
+			for (const auto* key : {"totalGameSeconds","timeScale","weatherStart"})
+				if (!time.contains(key) || !time[key].is_number() || time[key].get<double>() < 0.0) return 400;
+			if (!time.contains("weatherSeed") || !time["weatherSeed"].is_number()) return 400;
+			const double seed = time["weatherSeed"].get<double>();
+			if (seed != std::trunc(seed) || seed < INT32_MIN || seed > INT32_MAX) return 400;
+			const std::lock_guard<std::mutex> Guard(Lock);
+			Transaction Tx(DB);
+			Statement Query(DB,"SELECT revision,writer,sequence FROM world_environment WHERE account=? AND world=?");
+			Bind(Query,1,account);
+			Bind(Query,2,world);
+			const int Status=sqlite3_step(Query.Handle);
+			if (Status!=SQLITE_ROW && Status!=SQLITE_DONE) throw std::runtime_error(sqlite3_errmsg(DB));
+			const auto current=Status==SQLITE_ROW ? sqlite3_column_int64(Query.Handle,0) : 0;
+			const auto writer=Field(body,"writer");
+			const auto sequence=body["sequence"].get<int>();
+			if (Status==SQLITE_ROW && writer==Column(Query,1))
+			{
+				if (sequence<=sqlite3_column_int64(Query.Handle,2)) return 200;
+			}
+			else if (current!=base) return 412;
+			Statement Put(DB,"INSERT OR REPLACE INTO world_environment(account,world,revision,writer,sequence,data) VALUES(?,?,?,?,?,?)");
+			Bind(Put,1,account);
+			Bind(Put,2,world);
+			sqlite3_bind_int64(Put.Handle,3,current+1);
+			Bind(Put,4,writer);
+			sqlite3_bind_int(Put.Handle,5,sequence);
+			Bind(Put,6,body.dump());
+			if (sqlite3_step(Put.Handle)!=SQLITE_DONE) throw std::runtime_error(sqlite3_errmsg(DB));
+			Tx.Commit();
+			return 200;
 		}
 
 		/** 返回此账号角色最近保存的本机地图和下线位置。 */
@@ -910,6 +967,23 @@ namespace
 			Json Content = Section == "/location" ? store.LastHostLocation(Account, request.matches[1]) : Json();
 			if (Content.is_null()) Content = CharacterSection(*Character, Section);
 			response.set_content(Content.dump(), "application/json");
+		});
+		server.Get(R"(/v1/worlds/([A-Fa-f0-9]{32})/environment)", [&](const httplib::Request& request, httplib::Response& response)
+		{
+			const auto Account=auth.GetAccount(request);
+			if (Account.empty()) { response.status=401; return; }
+			const auto Saved=store.Environment(Account,request.matches[1]);
+			response.set_header("ETag",ETag(Saved.Revision));
+			response.set_content(Saved.Data.empty() ? "{}" : Saved.Data,"application/json");
+		});
+		server.Put(R"(/v1/worlds/([A-Fa-f0-9]{32})/environment)", [&](const httplib::Request& request, httplib::Response& response)
+		{
+			const auto Account=auth.GetAccount(request);
+			if (Account.empty()) { response.status=401; return; }
+			const auto Base=ParseETag(request.get_header_value("If-Match"));
+			if (!Base) { response.status=428; return; }
+			if (request.body.size()>32768) { response.status=413; return; }
+			response.status=store.PutEnvironment(Account,request.matches[1],*Base,Json::parse(request.body,nullptr,false));
 		});
 		server.Get(R"(/v1/worlds/([A-Fa-f0-9]{32})/warehouses)", [&](const httplib::Request& request, httplib::Response& response)
 		{

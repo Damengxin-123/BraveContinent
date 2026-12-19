@@ -22,6 +22,9 @@ public:
 	/** 地图共享时间，独立于角色；旧档缺失字段时使用默认早晨时间。 */
 	UPROPERTY(SaveGame, VisibleAnywhere, BlueprintReadOnly, Category="存档|世界信息", DisplayName="世界时间")
 	FLxWorldTimeSaveData WorldTime;
+	/** 同一时刻各个活动云团的米制位置、范围及效果强度。 */
+	UPROPERTY(SaveGame, VisibleAnywhere, BlueprintReadOnly, Category="存档|世界信息", DisplayName="活动天气快照")
+	TArray<FLxWeatherFront> WeatherFronts;
 	/** 存档格式版本；不兼容的版本不会被自动覆盖。 */
 	UPROPERTY(SaveGame, VisibleAnywhere, BlueprintReadOnly, Category="存档", DisplayName="格式版本")
 	int32 FormatVersion = 1;

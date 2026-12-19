@@ -37,19 +37,21 @@ void ULxPlayerControlModuleBase::RegisterInputActionReceive(const ELxInputAction
 		return;
 	}
 
-	TScriptInterface<ILxInputReceiveInterface> InputReceive;
-	InputReceive.SetObject(this);
-	InputReceive.SetInterface(Cast<ILxInputReceiveInterface>(this));
-	LxInputActionConfig::RegisterInputReceive(InInputActionID, InputReceive);
+	if (!OwnerComponent) return;
+	if (RegisteredInputActionIDs.IsEmpty())
+		OwnerComponent->OnInput.AddUObject(this, &ThisClass::ReceiveControlInput);
+	OwnerComponent->Listen(InInputActionID);
 	RegisteredInputActionIDs.Add(InInputActionID);
+}
+
+void ULxPlayerControlModuleBase::ReceiveControlInput(ELxInputActionID Action, FLxInputValue Value)
+{
+	if (RegisteredInputActionIDs.Contains(Action)) HandleInputValue(Action, Value);
 }
 
 void ULxPlayerControlModuleBase::UnregisterAllInputActionReceives()
 {
-	for (const ELxInputActionID InputActionID : RegisteredInputActionIDs)
-	{
-		LxInputActionConfig::UnregisterInputReceive(InputActionID, this);
-	}
+	if (OwnerComponent) OwnerComponent->OnInput.RemoveAll(this);
 	RegisteredInputActionIDs.Reset();
 }
 

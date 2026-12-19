@@ -1,8 +1,11 @@
 #include "LxSkillItem.h"
+#include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkill.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterItemManagementComponent.h"
+#include "GameFramework/Actor.h"
 
 #include "Engine/Texture2D.h"
 #include "NativeGameplayTags.h"
-#include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkillCastComponent.h"
 
 /** 自制技能通用分类标签，用于动画和过滤；具体身份由实例 GUID 决定。 */
 UE_DEFINE_GAMEPLAY_TAG_STATIC(LxRuneSkillItemTag, TEXT("物品.技能.自制"));
@@ -40,85 +43,26 @@ ULxSkillItem::~ULxSkillItem()
 
 ELxItemUseState ULxSkillItem::ItemUse()
 {
-	if (!ItemIsValid())
-	{
-		return ELxItemUseState::Failed;
-	}
-
-	if (!SkillObject)
-	{
-		CreateSkillObject();
-	}
-
-	if (!SkillObject)
-	{
-		return ELxItemUseState::Failed;
-	}
-
-	if (!SkillObject->TryReleaseSkillDirectly())
-	{
-		return ELxItemUseState::Failed;
-	}
-
-	return ELxItemUseState::CastSkill;
+	auto* Owner = GetTypedOuter<AActor>();
+	auto* Data = Owner ? Owner->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	return Data && ItemIsValid() && Data->SubmitSkillInput(ItemIDTag(), ELxSkillReleaseInputState::Start, {}, GetRuneSkillId())
+		? ELxItemUseState::CastSkill : ELxItemUseState::Failed;
 }
 
 ELxItemUseState ULxSkillItem::ItemUseStart()
 {
-	if (!ItemIsValid())
-	{
-		return ELxItemUseState::Failed;
-	}
-
-	if (!SkillObject)
-	{
-		CreateSkillObject();
-	}
-
-	if (!SkillObject)
-	{
-		return ELxItemUseState::Failed;
-	}
-
-	if (SkillObject->CanSkillCharge())
-	{
-		if (!SkillObject->TryStartSkillCharge())
-		{
-			return ELxItemUseState::Failed;
-		}
-
-		return ELxItemUseState::CastSkill;
-	}
-
-	if (!SkillObject->TryReleaseSkillDirectly())
-	{
-		return ELxItemUseState::Failed;
-	}
-
-	return ELxItemUseState::CastSkill;
+	auto* Owner = GetTypedOuter<AActor>();
+	auto* Data = Owner ? Owner->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	return Data && ItemIsValid() && Data->SubmitSkillInput(ItemIDTag(), ELxSkillReleaseInputState::Start, {}, GetRuneSkillId())
+		? ELxItemUseState::CastSkill : ELxItemUseState::Failed;
 }
 
 ELxItemUseState ULxSkillItem::ItemUseEnd()
 {
-	if (!ItemIsValid() || !SkillObject)
-	{
-		return ELxItemUseState::Failed;
-	}
-
-	if (!SkillObject->CanSkillCharge())
-	{
-		ULxSkillCastModule* Module = SkillObject->ResolveSkillCastModule();
-		return SkillObject->IsSustainedReleaseSkill() && Module
-			&& Module->EndUseSkillItem(this, SkillObject->GetSkillCastContext())
-			? ELxItemUseState::CastSkill : ELxItemUseState::Failed;
-	}
-
-	if (!SkillObject->TryEndSkillCharge())
-	{
-		return ELxItemUseState::Failed;
-	}
-
-	return ELxItemUseState::CastSkill;
+	auto* Owner = GetTypedOuter<AActor>();
+	auto* Data = Owner ? Owner->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	return Data && ItemIsValid() && Data->SubmitSkillInput(ItemIDTag(), ELxSkillReleaseInputState::End, {}, GetRuneSkillId())
+		? ELxItemUseState::CastSkill : ELxItemUseState::Failed;
 }
 
 void ULxSkillItem::InvalidateSkillItem()

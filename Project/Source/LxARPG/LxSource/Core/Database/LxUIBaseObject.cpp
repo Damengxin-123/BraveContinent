@@ -2,6 +2,7 @@
 
 
 #include "LxUIBaseObject.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Blueprint/IUserListEntry.h"
@@ -13,9 +14,9 @@
 
 #include "LxARPG/LxSource/Model/Input/DataType/LxInputActionConfig.h"
 
-void ULxUIBaseObject::UpdateUIComponents(ULxCharacterDataTransferComponent* CharacterDataTransferComponent)
+void ULxUIBaseObject::UpdateUIComponents(ULxCharacterDataTransactionComponent* InTransaction)
 {
-	m_pCharacterDataTransferComponent = CharacterDataTransferComponent;
+	CharacterTransaction = InTransaction;
 }
 
 void ULxUIBaseObject::NativeDestruct()

@@ -1,7 +1,8 @@
-#include "LxGroundLootSmoke.h"
-#include "LxSource/Systems/MainMenu/LxAccountSyncSubsystem.h"
-
 #if WITH_DEV_AUTOMATION_TESTS
+#include "LxGroundLootSmoke.h"
+#include "LxARPG/Tests/Support/LxCharacterTestAccess.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxSource/Systems/MainMenu/LxAccountSyncSubsystem.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/GameInstance.h"
@@ -14,13 +15,11 @@
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
-#include "LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
 #include "LxSource/Model/Interaction/Logic/LxInteractableComponent.h"
 #include "LxSource/Model/Interaction/Logic/LxInteractionNode.h"
 #include "LxSource/Model/Interaction/Logic/LxTreasureChestInteractionComponent.h"
 #include "LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
 #include "LxSource/Model/Item/DataType/ItemBase/LxItemBase.h"
-#include "LxSource/Model/Item/Logic/LxCharacterBackpackComponent.h"
 #include "LxSource/Model/PlayerControl/Logic/LxPlayerInteractionModule.h"
 #include "LxSource/Player/Characters/LxAICharacter.h"
 #include "LxSource/Player/Characters/LxPlayerCharacter.h"
@@ -32,6 +31,7 @@
 #include "LxSource/World/InteractionObjects/LxChestInteractionActor.h"
 #include "LxSource/World/InteractionObjects/LxGroundLootActor.h"
 #include "LxSource/World/InteractionObjects/LxInteractiveUnitComponent.h"
+#include "LxSource/World/Spawn/LxActorSpawnQueueSubsystem.h"
 
 namespace
 {
@@ -108,7 +108,7 @@ namespace
 	int64 CountItem(const ALxPlayerController& Controller, FGameplayTag Item)
 	{
 		const ALxPlayerCharacter* Player = Cast<ALxPlayerCharacter>(Controller.GetPawn());
-		ULxCharacterBackpackModule* Bag = Player ? Player->GetCharacterBackpackComponent() : nullptr;
+		ULxCharacterDataTransactionComponent* Bag = Player ? Player->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 		int64 Count = 0;
 		if (Bag)
 			for (ULxItemSlotData* Slot : Bag->GetAllItems())
@@ -134,7 +134,7 @@ namespace
 	bool Pickup(ALxPlayerController& Controller, ALxGroundLootActor& Drop, bool bSubmit)
 	{
 		const ALxPlayerCharacter* Pawn = Cast<ALxPlayerCharacter>(Controller.GetPawn());
-		ULxPlayerInteractionModule* Player = Pawn ? Pawn->GetPlayerInteractionComponent() : nullptr;
+		ULxPlayerInteractionModule* Player = Pawn ? FLxCharacterTestAccess::Interaction(Pawn) : nullptr;
 		ULxInteractableComponent* Provider = Drop.FindComponentByClass<ULxInteractableComponent>();
 		if (!Player || !Provider || !Player->IsInteractableComponentInRange(Provider)) return false;
 		const TArray<ULxInteractionNode*> Nodes = Provider->GetRootInteractionNodes();
@@ -215,6 +215,7 @@ TOptional<bool> FLxGroundLootSmoke::TickHost(UWorld& World, ALxPlayerController&
 	}
 	if (bReload)
 	{
+		if (const auto* Queue = World.GetSubsystem<ULxActorSpawnQueueSubsystem>(); Queue && Queue->IsTickable()) return {};
 		FString ExpectedDrops, ExpectedRecord;
 		const bool bMatched = Read(TEXT("reload-items.txt"), ExpectedDrops) && Read(TEXT("reload-chest.txt"), ExpectedRecord)
 			&& GetDropInventory(GetDrops(World)) == ExpectedDrops && CaptureChest(*Chest) == ExpectedRecord;
@@ -240,10 +241,11 @@ TOptional<bool> FLxGroundLootSmoke::TickHost(UWorld& World, ALxPlayerController&
 				Detail = TEXT("无法创建普通宝箱怪测试实例。");
 				return false;
 			}
-			Monster->GetCharacterAttributeComponent()->SetCharacterDead();
+			Monster->FindComponentByClass<ULxCharacterDataTransactionComponent>()->SetCharacterDead();
 			UGameplayStatics::ApplyDamage(Chest, 1000.00f, &Host, Host.GetPawn(), nullptr);
 			LootStartedAt = FPlatformTime::Seconds();
 		}
+		if (const auto* Queue = World.GetSubsystem<ULxActorSpawnQueueSubsystem>(); Queue && Queue->IsTickable()) return {};
 		const TArray<ALxGroundLootActor*> AllDrops = GetDrops(World);
 		int32 MonsterCount = 0;
 		int32 ChestCount = 0;

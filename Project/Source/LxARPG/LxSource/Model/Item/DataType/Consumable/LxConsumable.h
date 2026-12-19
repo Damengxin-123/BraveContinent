@@ -72,11 +72,6 @@ protected:
 
 	virtual FLxItemInformationBase* ItemBase() override;
 private:
-	/** 对应角色可学习时才消耗，并通过真实背包请求支持联机。 */
-	ELxItemUseState ReadProfessionBook();
-
-	/** 防止职业变化通知重入正在消耗的同一实例。 */
-	bool bReadingProfessionBook = false;
 	/** @brief 当前消耗品的静态信息。 */
 	FLxConsumableInformation m_fConsumableInformation;
 };

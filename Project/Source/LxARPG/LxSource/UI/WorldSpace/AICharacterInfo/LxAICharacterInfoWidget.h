@@ -21,6 +21,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category="场景UI|AI角色信息", DisplayName="更新AI生命值百分比")
 	void UpdateAIHealthPercent(float InHealthPercent);
 
+	/** 根据本地玩家的敌我关系切换头顶血条颜色。 */
+	void SetFriendlyHealthBar(bool bFriendly);
+
 	/** 旧版组合蓝图切换为仅显示原生命条。 */
 	void SetHealthOnly();
 
@@ -51,6 +54,12 @@ private:
 	/** 供没有旧版生命条资产的怪物使用的进度条。 */
 	UPROPERTY(Transient)
 	TObjectPtr<UProgressBar> DefaultHealthBar;
+
+	/** 已应用友方颜色时保留原画刷色，离队后恢复蓝图配色。 */
+	TOptional<FSlateColor> OriginalFillTint;
+
+	/** 切换前的进度条颜色乘数，兼容原生和蓝图血条。 */
+	FLinearColor OriginalFillColor = FLinearColor::White;
 
 	/** 在界面重建前保存最新生命比例。 */
 	float CurrentHealthPercent = 1.00f;

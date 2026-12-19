@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
-#include "TimerManager.h"
 #include "BCIslandPresentationSubsystem.generated.h"
 
 class AStaticMeshActor;
@@ -76,8 +75,10 @@ private:
 	TMap<FName, FIsland> Islands;
 	/** 尚待收集的运行时对象。 */
 	TArray<TWeakObjectPtr<AActor>> PendingActors;
-	/** 距离检查定时器。 */
-	FTimerHandle UpdateTimer;
+	/** 岛屿显示的周期检查句柄。 */
+	uint64 UpdateTimer = 0;
+	/** 首次检查在下一次队列调度时执行，不等待完整周期。 */
+	uint64 InitialUpdate = 0;
 	/** 运行时对象创建监听。 */
 	FDelegateHandle SpawnedHandle;
 	/** 子关卡加入世界监听。 */

@@ -8,6 +8,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "LxAISpawnPointActor.h"
+#include "LxARPG/LxSource/World/Spawn/LxActorSpawnQueueSubsystem.h"
 #include "LxARPG/LxSource/World/InteractionObjects/LxChestInteractionActor.h"
 #include "LxARPG/LxSource/Player/Characters/LxAICharacter.h"
 #include "LxARPG/LxSource/Player/Controllers/LxAIController.h"
@@ -115,7 +116,9 @@ void ALxSceneSpawner::UpdateCity(bool bPlayerInside)
 		ApplyCityActivity();
 		ForceNetUpdate();
 	}
-	if (!bCityActive) return;
+	if (!bCityActive || bCityNpcQueued) return;
+	auto* Queue = GetWorld()->GetSubsystem<ULxActorSpawnQueueSubsystem>();
+	if (!Queue) return;
 
 	const int32 Count = CityNpcPlacements.Num();
 	for (int32 Checked = 0; Checked < Count; ++Checked)
@@ -126,16 +129,34 @@ void ALxSceneSpawner::UpdateCity(bool bPlayerInside)
 		if (SpawnedCityNpcs[Index].IsValid() || !Placement.NpcClass || Placement.NpcClass->HasAnyClassFlags(CLASS_Abstract))
 			continue;
 
-		FVector SpawnLocation = Placement.GroundPositionMeters * CentimetersPerMeter;
-		if (const ACharacter* Character = Placement.NpcClass->GetDefaultObject<ACharacter>())
-			SpawnLocation.Z += Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.00;
-		FActorSpawnParameters Params;
-		Params.Owner = this;
-		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
-		SpawnedCityNpcs[Index] = GetWorld()->SpawnActor<ACharacter>(
-			Placement.NpcClass, SpawnLocation, FRotator(0.00, Placement.FacingDegrees, 0.00), Params);
+		bCityNpcQueued = Queue->Enqueue([Weak = TWeakObjectPtr<ALxSceneSpawner>(this), Index](UWorld&)
+		{
+			if (auto* Spawner = Weak.Get())
+			{
+				Spawner->bCityNpcQueued = false;
+				Spawner->SpawnCityNpc(Index);
+			}
+		});
 		break;
 	}
+}
+
+void ALxSceneSpawner::SpawnCityNpc(int32 Index)
+{
+	if (!bCityActive || !HasActorBegunPlay() || IsActorBeingDestroyed()
+		|| !CityNpcPlacements.IsValidIndex(Index) || !SpawnedCityNpcs.IsValidIndex(Index) || SpawnedCityNpcs[Index].IsValid())
+		return;
+	const FLxCityNpcPlacement& Placement = CityNpcPlacements[Index];
+	if (!Placement.NpcClass || Placement.NpcClass->HasAnyClassFlags(CLASS_Abstract)) return;
+
+	FVector SpawnLocation = Placement.GroundPositionMeters * CentimetersPerMeter;
+	if (const ACharacter* Character = Placement.NpcClass->GetDefaultObject<ACharacter>())
+		SpawnLocation.Z += Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.00;
+	FActorSpawnParameters Params;
+	Params.Owner = this;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
+	SpawnedCityNpcs[Index] = GetWorld()->SpawnActor<ACharacter>(
+		Placement.NpcClass, SpawnLocation, FRotator(0.00, Placement.FacingDegrees, 0.00), Params);
 }
 
 void ALxSceneSpawner::ApplyCityActivity()
@@ -231,7 +252,7 @@ void ALxSceneSpawner::UpdateManagedActors(TConstArrayView<const APawn*> Players)
 					&& HasClearSight(*Player, Location);
 			});
 			if (bPaused && bKeepActive) ToResume = Controller;
-			if (!bPaused && !bKeepActive && Controller->GetCurrentAnalysisDecision().Entry == ELxAIBehaviorEntry::Calm)
+			if (!bPaused && !bKeepActive && !Controller->NeedsFastDecision())
 				ToPause = Controller;
 		}
 	}

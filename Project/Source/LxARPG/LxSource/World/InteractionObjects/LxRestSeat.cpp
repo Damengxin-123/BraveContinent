@@ -1,15 +1,14 @@
 #include "LxRestSeat.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
-#include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
 #include "LxARPG/LxSource/Model/Interaction/DataType/LxInteractionTreeAsset.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxInteractableComponent.h"
 #include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
-#include "LxRestComponent.h"
 #include "Net/UnrealNetwork.h"
 
 ALxRestSeat::ALxRestSeat()
@@ -40,7 +39,7 @@ void ALxRestSeat::PostInitializeComponents()
 void ALxRestSeat::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (HasAuthority() && IsValid(Occupant))
-		Occupant->GetRestComponent()->StopRest();
+		Occupant->FindComponentByClass<ULxCharacterDataTransactionComponent>()->StopRest();
 	Super::EndPlay(Reason);
 }
 
@@ -52,11 +51,9 @@ void ALxRestSeat::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 
 bool ALxRestSeat::CanSeat(const ALxPlayerCharacter* Player) const
 {
-	if (!IsValid(Player) || IsValid(Occupant) || Player->GetRestComponent()->IsResting())
-		return false;
-
-	const auto* Attributes = Player->GetCharacterSpecialAttributeComponent();
-	return Attributes && Attributes->IsCharacterAlive() && FindAnimation(Player);
+	if (!IsValid(Player) || IsValid(Occupant)) return false;
+	const auto* Transaction = Player->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+	return Transaction && !Transaction->IsResting() && Transaction->IsCharacterAlive() && FindAnimation(Player);
 }
 
 const FLxRestAnimation* ALxRestSeat::FindAnimation(const ALxPlayerCharacter* Player) const

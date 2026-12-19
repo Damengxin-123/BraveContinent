@@ -5,20 +5,25 @@
 #include "LxARPG/LxSource/Core/Database/LxUIBaseObject.h"
 #include "LxSkillBackpackWidget.generated.h"
 
-class ULxCharacterDataTransferComponent;
+class ULxCharacterDataTransactionComponent;
 class ULxItemSlotData;
 class ULxRuneAssemblerWidget;
 
-/** 角色技能背包界面。通过角色数据中转组件获取技能槽位，并通知蓝图刷新显示。 */
+/** 角色技能背包界面。通过角色数据事务接口组件获取技能槽位，并通知蓝图刷新显示。 */
 UCLASS(Blueprintable, meta=(DisplayName="角色技能背包界面", Category="界面|技能背包"))
 class LXARPG_API ULxSkillBackpackWidget : public ULxUIBaseObject
 {
 	GENERATED_BODY()
 
+private:
+	/** 根据当前技能槽位快照刷新列表并恢复有效选择。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
+
 public:
 	/** 仅为尚未连线的原分类按钮绑定现有筛选接口，已有蓝图处理保持原样。 */
 	virtual void NativeConstruct() override;
-	virtual void UpdateUIComponents(ULxCharacterDataTransferComponent* CharacterDataTransferComponent) override;
+	virtual void UpdateUIComponents(ULxCharacterDataTransactionComponent* InTransaction) override;
 	virtual void NativeDestruct() override;
 
 	/** 技能背包槽位列表变化时调用，蓝图继承后用传入的数据刷新显示。 */
@@ -121,19 +126,19 @@ private:
 			? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
 	}
 
-	/** 绑定当前角色的数据中转组件并立即拉取一次技能数据。 */
+	/** 绑定当前角色的事务接口组件并立即拉取一次技能数据。 */
 	void UpdateSkillBackpack();
 
-	/** 绑定角色数据中转组件，技能背包 UI 的数据获取和事件刷新都从这里进入。 */
-	void BindDataTransferComponent(ULxCharacterDataTransferComponent* InDataTransferComponent);
+	/** 绑定角色数据事务接口组件，技能背包 UI 的数据获取和事件刷新都从这里进入。 */
+	void BindTransaction(ULxCharacterDataTransactionComponent* InTransaction);
 
-	/** 解绑数据中转组件事件，避免 UI 销毁后残留监听。 */
-	void UnbindDataTransferComponent();
+	/** 解绑角色数据事务接口组件事件，避免 UI 销毁后残留监听。 */
+	void UnbindTransaction();
 
 	UFUNCTION()
 	void HandleSkillSlotsChanged(const TArray<ULxItemSlotData*>& SkillSlots);
 
-	/** 当前 UI 展示用的技能槽位缓存，来源于数据中转组件。 */
+	/** 当前 UI 展示用的技能槽位缓存，来源于角色数据事务接口组件。 */
 	UPROPERTY()
 	TArray<TObjectPtr<ULxItemSlotData>> SkillSlotList;
 

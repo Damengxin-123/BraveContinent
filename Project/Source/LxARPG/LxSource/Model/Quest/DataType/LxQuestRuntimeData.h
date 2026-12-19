@@ -4,6 +4,20 @@
 #include "GameplayTagContainer.h"
 #include "LxQuestRuntimeData.generated.h"
 
+/** 可通过任务获得声望的白石城机构。 */
+UENUM(BlueprintType)
+enum class ELxReputationFaction : uint8
+{
+	None UMETA(Hidden),
+	City UMETA(DisplayName="白石城市政厅"),
+	Adventurers UMETA(DisplayName="冒险者公会"),
+	Tavern UMETA(DisplayName="银锅酒馆"),
+	Smiths UMETA(DisplayName="锻造行会"),
+	Mages UMETA(DisplayName="魔法师协会"),
+	Church UMETA(DisplayName="圣堂"),
+	Count UMETA(Hidden)
+};
+
 /** 玩家持有的单个任务运行状态。 */
 UENUM(BlueprintType)
 enum class ELxQuestRuntimeState : uint8
@@ -39,4 +53,12 @@ struct LXARPG_API FLxQuestRuntimeRecord
 	/** 已完成数量，随任务记录存档并仅向角色本人同步。 */
 	UPROPERTY(BlueprintReadOnly, Category="任务|运行时", DisplayName="目标进度")
 	int32 GoalProgress = 0;
+
+	/** 仅由成功制作事件设置，区分旧档中按持有状态获得的进度。 */
+	UPROPERTY()
+	bool bConfirmedCraftProgress = false;
+
+	/** 对已封装技能等需要跨阶段核验的行为保留实例标识。 */
+	UPROPERTY()
+	FGuid ActionInstanceId;
 };

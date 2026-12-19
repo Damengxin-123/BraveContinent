@@ -1,8 +1,9 @@
 #include "LxPlayerBuilding.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
 #include "LxGardenBed.h"
 #include "LxHouseRaid.h"
 #include "LxHouseFurniture.h"
-#include "LxSource/Model/Item/Logic/LxCharacterBackpackComponent.h"
 #include "LxSource/Model/Item/Logic/LxSafeItemOperations.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/StaticMesh.h"
@@ -592,7 +593,7 @@ FString ALxPlayerBuilding::Repair(int32 Index)
     return TEXT("保存失败，已取消修缮");
 }
 
-FString ALxPlayerBuilding::Tend(ALxGardenBed* Bed,int32 Action,int32 Expected,ULxCharacterBackpackModule* Bag)
+FString ALxPlayerBuilding::Tend(ALxGardenBed* Bed,int32 Action,int32 Expected,ULxCharacterDataTransactionComponent* Bag)
 {
     if(LxSafeItemOperations::IsContainerBusy(this)) return TEXT("农田正在结算，请稍后重试");
     const int32 Index=Built.IndexOfByKey(Bed);
@@ -658,6 +659,12 @@ FString ALxPlayerBuilding::Tend(ALxGardenBed* Bed,int32 Action,int32 Expected,UL
     }
     if(SaveFailed) return TEXT("住宅保存失败，本次操作已取消");
     Bed->UpdateGarden(Next);
+    // 只有自有农田完成写盘及入包的黄金小麦收获才记录教学目标。
+    if (Action == 4 && Crop == 1 && Bag)
+        if (const auto* Character = Cast<ALxBaseCharacter>(Bag->GetOwner()))
+            if (auto* Content = Character->FindComponentByClass<ULxCharacterDataTransactionComponent>())
+                if (auto* Quests = Content)
+                    Quests->RecordItemUse(FGameplayTag::RequestGameplayTag(TEXT("物品.材料.收获黄金小麦"), false));
     return Result;
 }
 

@@ -29,8 +29,11 @@ enum class ELxCharacterRaceType : uint8
 	Elves UMETA(DisplayName = "精灵"),
 	Dwarves UMETA(DisplayName = "矮人"),
 	Dragon UMETA(DisplayName = "龙族"),
-	Beastmen_1 UMETA(DisplayName = "兽人1"),
-	Beastmen_2 UMETA(DisplayName = "兽人2")
+	/** 延用旧版兽裔枚举值，区分半兽人与兽人。 */
+	Beastmen_1 UMETA(DisplayName = "半兽人"),
+	Beastmen_2 UMETA(DisplayName = "兽人"),
+	/** 新增妖精时保留原种族枚举值，旧角色可继续读取。 */
+	Fairy UMETA(DisplayName = "妖精")
 };
 
 /**

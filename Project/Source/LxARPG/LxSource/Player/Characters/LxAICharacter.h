@@ -58,6 +58,19 @@ public:
 	/** 创建使用新行为树配置的AI控制角色。 */
 	ALxAICharacter();
 
+	/** 可选的个人巡逻路线，只覆盖路线闲逛指令，留空沿用 NPC 行为树中的路线。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="角色配置|AI", DisplayName="NPC行动路线",
+		meta=(Categories="AI.路线", ToolTip="仅对路线闲逛生效。留空时使用行为树配置的导航路线ID。"))
+	FGameplayTag NpcRouteOverride;
+
+	/** 任务击杀分类，子标签同时计入其父类目标。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="任务|怪物", DisplayName="怪物种类", meta=(Categories="角色.怪物"))
+	FGameplayTag QuestMonsterKind;
+
+	/** 获取当前角色显式设置或从项目配置继承的怪物种类。 */
+	UFUNCTION(BlueprintPure, Category="任务|怪物", DisplayName="获取怪物种类")
+	FGameplayTag GetQuestMonsterKind() const;
+
 	/** 开启后，附近玩家可以通过交互邀请角色入队。 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="伙伴|队友", DisplayName="允许邀请入队")
 	bool bRecruitable = false;
@@ -70,6 +83,8 @@ public:
 	/** 判定该角色是否为存活且未受他人控制的可驯服野兽。 */
 	UFUNCTION(BlueprintPure, Category="伙伴|转化", DisplayName="是否为可驯服野兽")
 	bool IsTameableBeast() const;
+	/** 驯化完成后仍保留野兽特征，供兽王计算伙伴共鸣。 */
+	bool HasTameableNature() const { return bTameableBeast; }
 	/** 只有生命周期已确认死亡的普通怪物才能被复活。 */
 	UFUNCTION(BlueprintPure, Category="伙伴|转化", DisplayName="能否复活为召唤物")
 	bool CanRaiseAsSummon() const;
@@ -140,6 +155,9 @@ public:
 	/** 获取角色当前生命值占上限的比例。 */
 	UFUNCTION(BlueprintPure, Category="AI|分析", DisplayName="获取AI生命比例")
 	float GetCurrentHealthRatio() const;
+
+	/** 返回有效攻击给对手施加中毒的概率。 */
+	float GetPoisonHitChance() const { return PoisonHitChance; }
 
 	/** 生命值归零时是否由已启用的行为树接管死亡流程。 */
 	virtual bool ShouldDeferDeathToBehaviorTree() const;
@@ -243,6 +261,10 @@ protected:
 	/** 启用后用怪物实际强度与基准之比调整非必掉概率，零值沿用原配置。 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="角色配置|怪物掉落", DisplayName="掉落基准强度", meta=(ClampMin="0"))
 	int32 LootReferenceStrength = 0;
+
+	/** 未被格挡且实际造成伤害的命中才会判定中毒。 */
+	UPROPERTY(EditDefaultsOnly, Category="角色配置|战斗", meta=(DisplayName="命中中毒概率", ClampMin="0.00", ClampMax="1.00"))
+	float PoisonHitChance = 0.00f;
 
 	/** 控制独立的 AI 行为界面是否默认可见。 */
 	UPROPERTY(EditDefaultsOnly, Category="怪物界面", meta=(DisplayName="默认显示AI行为"))

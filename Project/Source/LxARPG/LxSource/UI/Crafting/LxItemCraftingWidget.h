@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameplayTagContainer.h"
 #include "LxARPG/LxSource/Core/Database/LxUIBaseObject.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxItemCraftingWidget.generated.h"
 
 class ALxPlayerController;
@@ -19,7 +20,7 @@ struct FLxInteractionOption;
 
 /** 配方和材料共用的只读物品行，只有配方行接受选择。 */
 UCLASS(Blueprintable, DisplayName="物品制作条目")
-class LXARPG_API ULxItemCraftingRowWidget : public UUserWidget
+class LXARPG_API ULxItemCraftingRowWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
 public:
@@ -63,6 +64,16 @@ UCLASS(Blueprintable, DisplayName="物品制作界面")
 class LXARPG_API ULxItemCraftingWidget : public ULxUIBaseObject
 {
 	GENERATED_BODY()
+
+private:
+	/** 尚未显示的制作结果。 */
+	TOptional<bool> CompletionSuccess;
+
+
+private:
+	/** 把最新交互配方、背包和制作状态显示到界面。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
 public:
 	/** 由交互管理器启用或撤销当前制作会话。 */
 	void SetCraftingPlayer(ULxPlayerInteractionModule* Player);
@@ -127,7 +138,7 @@ private:
 	/** 提供结算反馈和请求状态的控制器。 */
 	TWeakObjectPtr<ALxPlayerController> Controller;
 	/** 正在监听的角色背包数据。 */
-	TWeakObjectPtr<ULxCharacterDataTransferComponent> Inventory;
+	TWeakObjectPtr<ULxCharacterDataTransactionComponent> Inventory;
 	/** 当前配方顺序，库存变化时保持选择与滚动位置。 */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<ULxItemTransferInteractionComponent>> Recipes;

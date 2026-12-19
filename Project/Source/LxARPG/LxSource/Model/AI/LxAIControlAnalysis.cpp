@@ -1,8 +1,8 @@
 #include "LxAIControlAnalysis.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "DataType/LxAIBehaviorTreeAsset.h"
 #include "GameFramework/Actor.h"
-#include "LxARPG/LxSource/Model/BehaviorControl/LxCharacterBehaviorControlComponent.h"
 
 void ULxAIControlAnalysis::Initialize(ULxAIBehaviorTreeAsset* InConfiguration)
 {
@@ -23,14 +23,14 @@ void ULxAIControlAnalysis::Initialize(ULxAIBehaviorTreeAsset* InConfiguration)
 	ChaseOrigin = FVector::ZeroVector;
 }
 
-void ULxAIControlAnalysis::TrackHostileMotion(AActor* Target, ULxCharacterBehaviorControlComponent* Movement)
+void ULxAIControlAnalysis::TrackHostileMotion(AActor* Target, ULxCharacterDataTransactionComponent* Movement)
 {
 	if (!IsValid(Target) || !IsValid(Movement)) return;
 	const TWeakObjectPtr<AActor> Key(Target);
 	if (HostileMotions.Contains(Key)) return;
 	FLxAIHostileMotionRecord& Record = HostileMotions.Add(Key);
 	Record.Movement = Movement;
-	Record.Binding = Movement->OnActionMotionSignalChanged.AddUObject(this, &ULxAIControlAnalysis::HandleHostileMotion, Key);
+	Record.Binding = Movement->OnActionMotionNative.AddUObject(this, &ULxAIControlAnalysis::HandleHostileMotion, Key);
 	Record.Motion = Movement->GetCurrentActionMotionSignal();
 	if (Record.Motion.CastId.IsValid()) OnHostileMotionUpdated.Broadcast();
 }
@@ -39,14 +39,14 @@ void ULxAIControlAnalysis::ForgetHostileMotion(const TWeakObjectPtr<AActor>& Tar
 {
 	FLxAIHostileMotionRecord Record;
 	if (!HostileMotions.RemoveAndCopyValue(Target, Record)) return;
-	if (Record.Movement.IsValid()) Record.Movement->OnActionMotionSignalChanged.Remove(Record.Binding);
+	if (Record.Movement.IsValid()) Record.Movement->OnActionMotionNative.Remove(Record.Binding);
 	if (Record.Motion.CastId.IsValid()) OnHostileMotionUpdated.Broadcast();
 }
 
 void ULxAIControlAnalysis::ClearHostileMotion()
 {
 	for (const auto& Pair : HostileMotions)
-		if (Pair.Value.Movement.IsValid()) Pair.Value.Movement->OnActionMotionSignalChanged.Remove(Pair.Value.Binding);
+		if (Pair.Value.Movement.IsValid()) Pair.Value.Movement->OnActionMotionNative.Remove(Pair.Value.Binding);
 	HostileMotions.Reset();
 }
 

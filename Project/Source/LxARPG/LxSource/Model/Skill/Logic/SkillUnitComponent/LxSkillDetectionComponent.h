@@ -8,7 +8,6 @@
 
 class UPrimitiveComponent;
 class ALxBaseCharacter;
-class ALxSkillUnitActor;
 
 /** 技能检测结果事件，仅供 C++ 监听。 */
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnLxSkillDetectionResult, const FLxSkillDetectionResult&);

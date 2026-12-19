@@ -29,17 +29,22 @@ class LXARPG_API ULxQuestWidgetBase : public ULxUIBaseObject
 	GENERATED_BODY()
 public:
 	/** 切换角色时解除旧角色监听并刷新任务列表。 */
-	virtual void UpdateUIComponents(ULxCharacterDataTransferComponent* Component) override;
+	virtual void UpdateUIComponents(ULxCharacterDataTransactionComponent* Component) override;
 	/** 控件重新加入界面后恢复监听。 */
 	virtual void NativeConstruct() override;
 	/** 控件移除时解除任务监听。 */
 	virtual void NativeDestruct() override;
 protected:
+	/** 用最近的任务进度快照刷新摘要或任务详情。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
 	/** 读取角色已接取的任务，按可提交、进行中、已完成稳定排序。 */
 	TArray<FLxQuestDetailViewData> ReadQuestDetails() const;
 	/** 子类将最新任务数据发送给蓝图。 */
 	virtual void RefreshQuestDisplay() {}
 private:
+	/** 进度改变时保存的任务原始记录。 */
+	UPROPERTY(Transient)
+	TArray<FLxQuestRuntimeRecord> QuestSnapshot;
 	/** 绑定当前角色，防止重复订阅。 */
 	void BindQuestEvents();
 	/** 解除当前角色事件。 */

@@ -32,6 +32,11 @@ class LXARPG_API ULxProfessionWidget : public ULxUIBaseObject
 {
 	GENERATED_BODY()
 
+private:
+	/** 在可见时应用职业系统最新进度并显示方案。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
+
 public:
 	/** 等级行的可编辑蓝图类型；每行按全部加成词条自动计算高度。 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="职业UI|布局", meta=(DisplayName="职业等级条目类型"))
@@ -50,7 +55,7 @@ public:
 	/** 将当前状态写入蓝图提供的标题与经验进度。 */
 	UFUNCTION(BlueprintCallable, Category="职业UI", meta=(DisplayName="刷新职业面板状态"))
 	void RefreshProfessionPresentation();
-	virtual void UpdateUIComponents(ULxCharacterDataTransferComponent* CharacterDataTransferComponent) override;
+	virtual void UpdateUIComponents(ULxCharacterDataTransactionComponent* InTransaction) override;
 	virtual void NativeDestruct() override;
 
 	/** 刷新职业列表显示数据。 */
@@ -151,11 +156,11 @@ private:
 	/** 生产分类按钮回调。 */
 	UFUNCTION(Category="职业UI|筛选", meta=(DisplayName="显示生产职业"))
 	void ShowCraftingProfessions();
-	/** 绑定角色数据中转组件。 */
-	void BindDataTransferComponent(ULxCharacterDataTransferComponent* InDataTransferComponent);
+	/** 绑定角色数据事务接口组件。 */
+	void BindTransaction(ULxCharacterDataTransactionComponent* InTransaction);
 
-	/** 解绑角色数据中转组件事件。 */
-	void UnbindDataTransferComponent();
+	/** 解绑角色数据事务接口组件事件。 */
+	void UnbindTransaction();
 
 	/** 根据职业定义和角色已学习记录构建职业列表项数据。 */
 	ULxProfessionListItemUIData* BuildProfessionListItemUIData(ULxProfessionDefinition* ProfessionDefinition);

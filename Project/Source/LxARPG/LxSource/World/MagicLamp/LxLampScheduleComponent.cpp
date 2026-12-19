@@ -1,4 +1,5 @@
 #include "LxLampScheduleComponent.h"
+#include "LxStreetLampSubsystem.h"
 #include "Engine/World.h"
 #include "../../Systems/LxGameInstanceSubsystem.h"
 #include "../../Systems/WorldInfo/LxWorldInfoManager.h"
@@ -12,6 +13,19 @@ ULxLampScheduleComponent::ULxLampScheduleComponent()
 void ULxLampScheduleComponent::BeginPlay()
 {
  Super::BeginPlay();
+ if (bAutoEnable && OnHour == 18.00f && OffHour == 6.00f && GetNetMode() != NM_DedicatedServer)
+ {
+  if (auto* City = GetWorld()->GetSubsystem<ULxStreetLampSubsystem>())
+  {
+   bCityManaged = true;
+   bRuntimeActive = true;
+   CurrentAlpha = 0.00f;
+   TargetAlpha = -1.00f;
+   OnBrightnessChanged.Broadcast(CurrentAlpha);
+   City->RegisterGroup(this);
+   return;
+  }
+ }
  ULxGameInstanceSubsystem* Global=ULxGameInstanceSubsystem::GetInstance(GetWorld());
  BindWorldTime(Global?Global->GetWorldInfoManager():nullptr);
 }
@@ -22,6 +36,7 @@ void ULxLampScheduleComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
  WorldTime.Reset();
  SetComponentTickEnabled(false);
  bRuntimeActive=false;
+ bCityManaged=false;
  Super::EndPlay(EndPlayReason);
 }
 bool ULxLampScheduleComponent::IsWithinHours(double Hour,float StartHour,float EndHour)
@@ -39,10 +54,17 @@ void ULxLampScheduleComponent::Configure(bool bAutomatic,float StartHour,float E
  OnHour=FMath::IsFinite(StartHour)?FMath::Clamp(StartHour,0.f,24.f):18.f;
  OffHour=FMath::IsFinite(EndHour)?FMath::Clamp(EndHour,0.f,24.f):6.f;
  FadeSeconds=FMath::IsFinite(DurationSeconds)?FMath::Clamp(DurationSeconds,0.1f,60.f):2.f;
+ if (bCityManaged)
+ {
+  auto* Global = ULxGameInstanceSubsystem::GetInstance(GetWorld());
+  BindWorldTime(Global ? Global->GetWorldInfoManager() : nullptr);
+  return;
+ }
  if(bRuntimeActive) RefreshTarget(WorldTime.IsValid()?WorldTime->GetTimeOfDayHours():0.0);
 }
 void ULxLampScheduleComponent::BindWorldTime(ULxWorldInfoManager* Manager)
 {
+ bCityManaged=false;
  if(ULxWorldInfoManager* Previous=WorldTime.Get())
   Previous->OnTimeChanged.RemoveDynamic(this,&ThisClass::HandleTimeChanged);
  WorldTime=Manager;
@@ -63,6 +85,14 @@ void ULxLampScheduleComponent::HandleTimeChanged(double TotalGameSeconds)
 void ULxLampScheduleComponent::RefreshTarget(double Hour)
 {
  const float NewTarget=(!bAutoEnable || !WorldTime.IsValid() || IsWithinHours(Hour,OnHour,OffHour))?1.f:0.f;
+ FadeTo(NewTarget);
+}
+void ULxLampScheduleComponent::SetNightLighting(bool bOn)
+{
+ if (bCityManaged && bRuntimeActive) FadeTo(bOn ? 1.00f : 0.00f);
+}
+void ULxLampScheduleComponent::FadeTo(float NewTarget)
+{
  if(NewTarget==TargetAlpha) return;
  TargetAlpha=NewTarget;
  StartAlpha=CurrentAlpha;

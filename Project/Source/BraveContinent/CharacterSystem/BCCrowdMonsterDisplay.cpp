@@ -1,4 +1,5 @@
 #include "CharacterSystem/BCCrowdMonsterDisplay.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -6,7 +7,6 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "LxARPG/LxSource/Model/AI/DataType/LxAIBehaviorTreeAsset.h"
-#include "LxARPG/LxSource/Model/Animation/Logic/LxCharacterAnimationProcessComponent.h"
 #include "LxARPG/LxSource/Player/Characters/LxAICharacter.h"
 #include "LxARPG/LxSource/Player/Controllers/LxAIController.h"
 #include "LxARPG/LxSource/World/AISpawn/LxAISpawnPointActor.h"
@@ -20,7 +20,7 @@ namespace
 	// 路径巡逻和等待可以使用循环动作，独立动作保留正式蒙皮。
 	bool CanUseLoopingDisplay(ALxAICharacter& Character)
 	{
-		const auto* Animation = Character.GetCharacterAnimationProcessComponent();
+		const auto* Animation = Character.FindComponentByClass<ULxCharacterDataTransactionComponent>();
 		if (!Animation || Animation->GetCurrentActionAnimationSignal().AnimationType != ELxCharacterMotionType::None)
 		{
 			return false;

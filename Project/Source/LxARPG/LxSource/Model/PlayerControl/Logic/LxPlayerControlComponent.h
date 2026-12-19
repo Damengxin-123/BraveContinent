@@ -1,54 +1,31 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "LxARPG/LxSource/Core/Database/LxComponentBase.h"
+#include "LxARPG/LxSource/Core/Database/LxCharacterComponentBase.h"
 #include "LxARPG/LxSource/Model/PlayerControl/Logic/LxPlayerAimModule.h"
 #include "LxARPG/LxSource/Model/PlayerControl/Logic/LxPlayerMoveInputModule.h"
 #include "LxARPG/LxSource/Model/PlayerControl/Logic/LxPlayerInteractionModule.h"
 #include "LxPlayerControlComponent.generated.h"
 
-/** 玩家操控组件，统一管理移动输入、瞄准和交互 UObject 模块。 */
-UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent), Blueprintable, DisplayName="玩家操控组件")
-class LXARPG_API ULxPlayerControlComponent : public ULxComponentBase
+/** 仅发布本地动作及其输入值。 */
+DECLARE_MULTICAST_DELEGATE_TwoParams(FLxControlInput, ELxInputActionID, FLxInputValue);
+/** 玩家输入源，接收器由各业务组件持有。 */
+UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent), Blueprintable, DisplayName="玩家控制输入组件")
+class LXARPG_API ULxPlayerControlComponent : public ULxCharacterComponentBase
 {
 	GENERATED_BODY()
-
 public:
-	/** 创建玩家操控组件及默认操控模块。 */
-	ULxPlayerControlComponent();
-
-	/** 初始化全部玩家操控模块。 */
-	virtual void BaseComponentInitialize() override;
-
-	/** 关闭全部玩家操控模块。 */
-	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
-
-	/** 更新需要逐帧运行的玩家操控模块。 */
-	virtual void TickComponent(float DeltaTime, ELevelTick TickType,
-		FActorComponentTickFunction* ThisTickFunction) override;
-
-	/** 获取玩家移动输入模块。 */
-	UFUNCTION(BlueprintPure, Category="玩家|操控", DisplayName="获取玩家移动输入模块")
-	ULxPlayerMoveInputModule* GetMoveInputModule() const { return MoveInputModule; }
-
-	/** 获取玩家瞄准模块。 */
-	UFUNCTION(BlueprintPure, Category="玩家|操控", DisplayName="获取玩家瞄准模块")
-	ULxPlayerAimModule* GetAimModule() const { return AimModule; }
-
-	/** 获取玩家交互模块。 */
-	UFUNCTION(BlueprintPure, Category="玩家|操控", DisplayName="获取玩家交互模块")
-	ULxPlayerInteractionModule* GetInteractionModule() const { return InteractionModule; }
-
+	/** 输入源的功能标识。 */
+	virtual ELxCharacterFeature GetCharacterFeature() const override { return ELxCharacterFeature::PlayerInput; }
+	/** 按动作去重注册。 */
+	void Listen(ELxInputActionID Action);
+	/** 只向本地控制的角色发布输入。 */
+	virtual void HandleInputValue(ELxInputActionID Action, FLxInputValue Value) override;
+	/** 解除全局输入监听。 */
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+	/** 供业务模块订阅的输入事件。 */
+	FLxControlInput OnInput;
 private:
-	/** 玩家移动输入模块。 */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Instanced, Category="玩家|操控", DisplayName="玩家移动输入模块", meta=(AllowPrivateAccess="true"))
-	TObjectPtr<ULxPlayerMoveInputModule> MoveInputModule;
-
-	/** 玩家瞄准模块。 */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Instanced, Category="玩家|操控", DisplayName="玩家瞄准模块", meta=(AllowPrivateAccess="true"))
-	TObjectPtr<ULxPlayerAimModule> AimModule;
-
-	/** 玩家交互模块。 */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Instanced, Category="玩家|操控", DisplayName="玩家交互模块", meta=(AllowPrivateAccess="true"))
-	TObjectPtr<ULxPlayerInteractionModule> InteractionModule;
+	/** 本组件注册过的动作。 */
+	TSet<ELxInputActionID> Actions;
 };

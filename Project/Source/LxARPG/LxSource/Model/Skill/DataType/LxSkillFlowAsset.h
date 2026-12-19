@@ -5,7 +5,7 @@
 #include "LxARPG/LxSource/Model/Animation/DataType/LxCharacterAnimationTypes.h"
 #include "LxSkillEnum.h"
 #include "LxARPG/LxSource/Model/Companion/LxCompanionTypes.h"
-#include "LxARPG/LxSource/Model/BehaviorControl/LxCharacterFlightModule.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterFlightTypes.h"
 #include "LxSkillEntryPackage.h"
 #include "SkillUnit/LxSkillUnitCreateParams.h"
 #include "SkillUnit/LxEnergyBeamSpec.h"
@@ -181,6 +181,9 @@ public:
 	/** 自制功能符文的飞行速度、疾行倍率或单次采集份数。 */
 	UPROPERTY()
 	float UtilityPower = 1.00f;
+	/** 技能实际装入了深伐或裂矿类采集修饰。 */
+	UPROPERTY(Transient)
+	bool bEnhancedGather = false;
 	/** 移动功能的有效秒数。 */
 	UPROPERTY()
 	float UtilitySeconds = 6.00f;
@@ -358,6 +361,18 @@ public:
 	/** 封装技能的命中出口只传递本次施放中该阶段的第一个有效目标。 */
 	UPROPERTY(Transient)
 	bool bUseFirstValidHit = false;
+	/** 封装产生的异常和爆裂每次命中都执行，后续组合阶段仍只执行一次。 */
+	UPROPERTY(Transient)
+	TArray<FGuid> RunePerHitBranches;
+	/** 命中后以范围技能中心为起点推出敌人，单位为米每秒。 */
+	UPROPERTY(Transient)
+	float RuneKnockbackMetersPerSecond = 0.00f;
+	/** 寒晶箭命中后是否触发现有定身控制。 */
+	UPROPERTY(Transient)
+	bool bRuneFreezeOnHit = false;
+	/** 标记爆裂修饰生成的范围单元，供演示目标记录真实命中。 */
+	UPROPERTY(Transient)
+	bool bRuneImpactBurst = false;
 	/** 整组单元结束出口连接。 */
 	UPROPERTY(VisibleAnywhere, meta=(DisplayName="结束后续节点", Category="流程"))
 	TArray<FGuid> Finished;

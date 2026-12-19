@@ -1,4 +1,5 @@
 #include "LxUIManagementObject.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxARPG/LxSource/Player/Controllers/LxPlayerController.h"
 
 #include "LxARPG/LxSource/Core/Database/LxUIBaseObject.h"
@@ -14,7 +15,7 @@ void ULxUIManagementObject::SetPlayerController(ALxPlayerController* InPlayerCon
 	PlayerController = InPlayerController;
 }
 
-void ULxUIManagementObject::SetCharacterDataTransferComponent(ULxCharacterDataTransferComponent* InCharacterDataTransferComponent)
+void ULxUIManagementObject::SetCharacterDataTransferComponent(ULxCharacterDataTransactionComponent* InCharacterDataTransferComponent)
 {
 	if (CharacterDataTransferComponent == InCharacterDataTransferComponent)
 	{

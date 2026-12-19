@@ -34,6 +34,10 @@ public:
 	/** 显示树中的层级深度；系列根项和独立任务为零，系列直接子任务为一。 */
 	UPROPERTY(BlueprintReadOnly, Category="任务UI|任务树", DisplayName="树层级深度")
 	int32 Depth = 0;
+	/** 系列末项的树线止于行中，列表复用时按当前条目更新。 */
+	UPROPERTY(Transient, BlueprintReadOnly, Category="任务UI|任务树", DisplayName="系列末项")
+	bool bLastInSeries = false;
+
 	/** 当前系列已经提交完成的任务数量。 */
 	UPROPERTY(BlueprintReadOnly, Category="任务UI|任务树", DisplayName="已完成数量")
 	int32 CompletedCount = 0;

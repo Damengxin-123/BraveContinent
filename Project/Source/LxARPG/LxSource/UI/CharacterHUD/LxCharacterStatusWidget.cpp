@@ -1,109 +1,110 @@
 #include "LxCharacterStatusWidget.h"
+#include "LxARPG/LxSource/Core/Tools/LxString.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "LxARPG/LxSource/Model/Tags/LxAttributeEntryTags.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 
-void ULxCharacterStatusWidget::UpdateUIComponents(ULxCharacterDataTransferComponent* CharacterDataTransferComponent)
+void ULxCharacterStatusWidget::UpdateUIComponents(ULxCharacterDataTransactionComponent* InTransaction)
 {
-	BindDataTransferComponent(CharacterDataTransferComponent);
-	Super::UpdateUIComponents(CharacterDataTransferComponent);
-	RefreshAttributeTextFromDataTransfer();
+	BindTransaction(InTransaction);
+	Super::UpdateUIComponents(InTransaction);
+	RefreshAttributeTextFromTransaction();
 }
 
 void ULxCharacterStatusWidget::NativeDestruct()
 {
-	UnbindDataTransferComponent();
+	UnbindTransaction();
 	Super::NativeDestruct();
 }
 
 void ULxCharacterStatusWidget::HandleCharacterAttributesChanged(const FLxTypedAttributeSnapshot& AttributeSnapshot)
 {
-	UpdateAttributeTextFromSnapshot(AttributeSnapshot);
+	TOptional<FVector2D> Health;
+	TOptional<FVector2D> Mana;
+	for (const FLxResourceAttributeData& Resource : AttributeSnapshot.ResourceAttributes)
+	{
+		if (Resource.AttributeIDTag == LxTag_Attribute_Resource_Health)
+			Health = FVector2D(Resource.Value, Resource.ValueLimit);
+		else if (Resource.AttributeIDTag == LxTag_Attribute_Resource_Mana)
+			Mana = FVector2D(Resource.Value, Resource.ValueLimit);
+	}
+	if (Health == HealthSnapshot && Mana == ManaSnapshot) return;
+	HealthSnapshot = Health;
+	ManaSnapshot = Mana;
+	RequestUIRefresh();
 }
 
-void ULxCharacterStatusWidget::BindDataTransferComponent(ULxCharacterDataTransferComponent* InDataTransferComponent)
+void ULxCharacterStatusWidget::BindTransaction(ULxCharacterDataTransactionComponent* InTransaction)
 {
-	if (m_pCharacterDataTransferComponent == InDataTransferComponent)
+	if (CharacterTransaction == InTransaction)
 	{
 		return;
 	}
 
-	UnbindDataTransferComponent();
-	m_pCharacterDataTransferComponent = InDataTransferComponent;
+	UnbindTransaction();
+	CharacterTransaction = InTransaction;
 
-	if (m_pCharacterDataTransferComponent == nullptr)
+	if (CharacterTransaction == nullptr)
 	{
 		return;
 	}
 
-	m_pCharacterDataTransferComponent->OnCharacterAttributeChanged.RemoveDynamic(this, &ULxCharacterStatusWidget::HandleCharacterAttributesChanged);
-	m_pCharacterDataTransferComponent->OnCharacterAttributeChanged.AddDynamic(this, &ULxCharacterStatusWidget::HandleCharacterAttributesChanged);
+	CharacterTransaction->OnTypedAttributeSnapshotChanged.RemoveDynamic(this, &ULxCharacterStatusWidget::HandleCharacterAttributesChanged);
+	CharacterTransaction->OnTypedAttributeSnapshotChanged.AddDynamic(this, &ULxCharacterStatusWidget::HandleCharacterAttributesChanged);
 }
 
-void ULxCharacterStatusWidget::UnbindDataTransferComponent()
+void ULxCharacterStatusWidget::UnbindTransaction()
 {
-	if (m_pCharacterDataTransferComponent == nullptr)
+	if (CharacterTransaction == nullptr)
 	{
 		return;
 	}
 
-	m_pCharacterDataTransferComponent->OnCharacterAttributeChanged.RemoveDynamic(this, &ULxCharacterStatusWidget::HandleCharacterAttributesChanged);
-	m_pCharacterDataTransferComponent = nullptr;
+	CharacterTransaction->OnTypedAttributeSnapshotChanged.RemoveDynamic(this, &ULxCharacterStatusWidget::HandleCharacterAttributesChanged);
+	CharacterTransaction = nullptr;
 }
 
-void ULxCharacterStatusWidget::RefreshAttributeTextFromDataTransfer()
+void ULxCharacterStatusWidget::RefreshAttributeTextFromTransaction()
 {
-	if (m_pCharacterDataTransferComponent == nullptr)
+	if (CharacterTransaction == nullptr)
 	{
-		OnHUDAttributeValueUpdated(0.0f, 0.0f);
-		OnHUDAttributeTextUpdated(FText::GetEmpty(), FText::GetEmpty());
+		HealthSnapshot.Reset();
+		ManaSnapshot.Reset();
+		RequestUIRefresh();
 		return;
 	}
 
 	FLxTypedAttributeSnapshot AttributeSnapshot;
-	m_pCharacterDataTransferComponent->GetAllCharacterAttributes(AttributeSnapshot);
-	UpdateAttributeTextFromSnapshot(AttributeSnapshot);
+	CharacterTransaction->GetTypedAttributeSnapshot(AttributeSnapshot);
+	HandleCharacterAttributesChanged(AttributeSnapshot);
 }
 
-void ULxCharacterStatusWidget::UpdateAttributeTextFromSnapshot(const FLxTypedAttributeSnapshot& AttributeSnapshot)
+void ULxCharacterStatusWidget::RefreshUIFromSnapshot_Implementation()
 {
-	const FLxResourceAttributeData* HPAttribute = nullptr;
-	const FLxResourceAttributeData* MPAttribute = nullptr;
-
-	for (const FLxResourceAttributeData& AttributeData : AttributeSnapshot.ResourceAttributes)
-	{
-		if (AttributeData.AttributeIDTag == LxTag_Attribute_Resource_Health)
-		{
-			HPAttribute = &AttributeData;
-		}
-		else if (AttributeData.AttributeIDTag == LxTag_Attribute_Resource_Mana)
-		{
-			MPAttribute = &AttributeData;
-		}
-	}
-	OnHUDAttributeValueUpdated(BuildProgressPercent(HPAttribute), BuildProgressPercent(MPAttribute));
-	OnHUDAttributeTextUpdated(BuildResourceAttributeText(HPAttribute), BuildResourceAttributeText(MPAttribute));
+	Super::RefreshUIFromSnapshot_Implementation();
+	OnHUDAttributeValueUpdated(BuildProgressPercent(HealthSnapshot), BuildProgressPercent(ManaSnapshot));
+	OnHUDAttributeTextUpdated(BuildResourceAttributeText(HealthSnapshot), BuildResourceAttributeText(ManaSnapshot));
 }
 
-FText ULxCharacterStatusWidget::BuildResourceAttributeText(const FLxResourceAttributeData* AttributeData)
+FText ULxCharacterStatusWidget::BuildResourceAttributeText(const TOptional<FVector2D>& Resource)
 {
-	if (AttributeData == nullptr)
+	if (!Resource.IsSet())
 	{
 		return FText::GetEmpty();
 	}
 
 	FLxString AttributeText;
-	AttributeText << FLxString::DoubleToIntStr(AttributeData->Value)
-		<< "/" << FLxString::DoubleToIntStr(AttributeData->ValueLimit);
+	AttributeText << FLxString::DoubleToIntStr(Resource->X)
+		<< "/" << FLxString::DoubleToIntStr(Resource->Y);
 	return AttributeText.ToFText();
 }
 
-float ULxCharacterStatusWidget::BuildProgressPercent(const FLxResourceAttributeData* AttributeData)
+float ULxCharacterStatusWidget::BuildProgressPercent(const TOptional<FVector2D>& Resource)
 {
-	if (AttributeData == nullptr || FMath::IsNearlyZero(AttributeData->ValueLimit))
+	if (!Resource.IsSet() || FMath::IsNearlyZero(Resource->Y))
 	{
 		return 0.0f;
 	}
 
-	return FMath::Clamp(AttributeData->Value / AttributeData->ValueLimit, 0.0f, 1.0f);
+	return FMath::Clamp(Resource->X / Resource->Y, 0.0, 1.0);
 }

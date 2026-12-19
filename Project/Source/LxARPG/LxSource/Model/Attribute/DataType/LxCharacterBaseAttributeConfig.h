@@ -103,6 +103,9 @@ struct LXARPG_API FLxCharacterBaseAttributeConfig : public FTableRowBase
 	/** 攻击速度战斗属性。 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="角色|基础属性配置|战斗", DisplayName="攻击速度")
 	FLxScalarAttributeData AttackSpeed;
+	/** 施法动画速率倍率，默认 1.00。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="角色|基础属性配置|战斗", DisplayName="施法速度")
+	FLxScalarAttributeData CastSpeed;
 
 	/** 移动速度加成，数值 1 表示提高 100%。 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="角色|基础属性配置|行动", DisplayName="移动速度加成")

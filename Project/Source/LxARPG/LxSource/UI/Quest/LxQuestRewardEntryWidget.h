@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/IUserObjectListEntry.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "GameplayTagContainer.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ShowInfoConfig/LxItemRarityType.h"
 #include "LxQuestRewardEntryWidget.generated.h"
@@ -51,7 +51,7 @@ public:
 
 /** 任务奖励的只读列表条目，子类蓝图负责图标、数量及品质线布局。 */
 UCLASS(BlueprintType, Blueprintable, meta=(DisplayName="任务奖励条目控件", Category="任务UI|奖励"))
-class LXARPG_API ULxQuestRewardEntryWidget : public UUserWidget, public IUserObjectListEntry
+class LXARPG_API ULxQuestRewardEntryWidget : public ULxScreenWidget, public IUserObjectListEntry
 {
 	GENERATED_BODY()
 

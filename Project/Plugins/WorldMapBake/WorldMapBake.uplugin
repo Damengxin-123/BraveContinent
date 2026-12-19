@@ -6,5 +6,5 @@
     "Description": "仅用于编辑器内生成网格地形与分区景物，保存的关卡使用引擎原生类型。",
     "EnabledByDefault": false,
     "Modules": [{ "Name": "WorldMapBake", "Type": "Editor", "LoadingPhase": "Default" }],
-    "Plugins": [{ "Name": "MeshPartition", "Enabled": true }, { "Name": "ValleyTour", "Enabled": true }]
+    "Plugins": [{ "Name": "MeshPartition", "Enabled": true }, { "Name": "ValleyTour", "Enabled": true }, { "Name": "Water", "Enabled": true }]
 }

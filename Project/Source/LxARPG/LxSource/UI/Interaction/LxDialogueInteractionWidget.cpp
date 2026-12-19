@@ -1,4 +1,6 @@
 #include "LxDialogueInteractionWidget.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxQuestInteractionComponent.h"
 
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxInteractionNode.h"
@@ -103,6 +105,11 @@ void ULxDialogueInteractionWidget::SubmitDialogueOptionIndex(int32 OptionIndex)
 	}
 
 	const FLxInteractionOption SelectedOption = CachedDialogueOptions[OptionIndex];
+	if (!SelectedOption.InteractionNode && !SelectedOption.SourceInteractionComponent)
+	{
+		CloseUIDisplay();
+		return;
+	}
 	CurrentDialogueOptionIndex = OptionIndex;
 	if (!PlayerInteractionComponent->ActivateInteractionOption(SelectedOption))
 	{
@@ -142,6 +149,12 @@ void ULxDialogueInteractionWidget::UnbindPlayerInteractionComponent()
 void ULxDialogueInteractionWidget::RebuildDialogueOptionViewData()
 {
 	InvalidateDialogueOptionCallbacks();
+	if (CachedDialogueOptions.IsEmpty() && IsVisible())
+	{
+		FLxInteractionOption& Exit = CachedDialogueOptions.AddDefaulted_GetRef();
+		Exit.PromptText = INVTEXT("确定");
+		CurrentDialogueOptionIndex = 0;
+	}
 	CachedDialogueOptionViewData.Reset(CachedDialogueOptions.Num());
 
 	for (int32 OptionIndex = 0; OptionIndex < CachedDialogueOptions.Num(); ++OptionIndex)
@@ -183,7 +196,7 @@ void ULxDialogueInteractionWidget::ShowDialogueInteraction(FText NpcDialogueText
 	CachedNpcDialogueText = NpcDialogueText;
 	SetVisibility(ESlateVisibility::Visible);
 	SetMouseCursorVisible(true);
-	BroadcastDialogueUpdated();
+	RequestUIRefresh();
 }
 
 void ULxDialogueInteractionWidget::HideDialogueInteraction()
@@ -195,7 +208,7 @@ void ULxDialogueInteractionWidget::HideDialogueInteraction()
 	CachedNpcDialogueText = FText::GetEmpty();
 	SetVisibility(ESlateVisibility::Collapsed);
 	SetMouseCursorVisible(false);
-	BroadcastDialogueUpdated();
+	RequestUIRefresh();
 }
 
 void ULxDialogueInteractionWidget::SetMouseCursorVisible(bool bInVisible)
@@ -246,11 +259,7 @@ void ULxDialogueInteractionWidget::HandleCurrentInteractionOptionsUpdated(const 
 	}
 
 	CurrentDialogueOptionIndex = CachedDialogueOptions.IsEmpty() ? INDEX_NONE : 0;
-	RebuildDialogueOptionViewData();
-	if (IsVisible())
-	{
-		BroadcastDialogueUpdated();
-	}
+	RequestUIRefresh();
 }
 
 void ULxDialogueInteractionWidget::HandleInteractionOptionActivated(const FLxInteractionOption& Option, ELxInteractionActionType InteractionType)
@@ -282,10 +291,25 @@ void ULxDialogueInteractionWidget::HandleInteractionOptionActivated(const FLxInt
 			return;
 		}
 	}
-	ShowDialogueInteraction(Option.InteractionNode->GetNpcDialogueText());
+	FString Dialogue = Option.InteractionNode->GetNpcDialogueText().ToString();
+	if (Dialogue.Contains(TEXT("{角色声望}")))
+	{
+		const auto* Player = PlayerInteractionComponent->GetPlayerCharacter();
+		const auto* Transaction = Player ? Player->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+		if (Transaction) Dialogue.ReplaceInline(TEXT("{角色声望}"), *Transaction->GetCivicRecordText().ToString());
+		ShowDialogueInteraction(FText::FromString(Dialogue));
+	}
+	else ShowDialogueInteraction(Option.InteractionNode->GetNpcDialogueText());
 }
 
 void ULxDialogueInteractionWidget::HandleInteractionCancelled()
 {
 	HideDialogueInteraction();
+}
+
+void ULxDialogueInteractionWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	RebuildDialogueOptionViewData();
+	BroadcastDialogueUpdated();
 }

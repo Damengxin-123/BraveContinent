@@ -1,14 +1,13 @@
 #include "LxSkillBackpackWidget.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "Components/Button.h"
 #include "Components/ListView.h"
 #include "LxSkillDetailWidget.h"
 #include "LxRuneAssemblerWidget.h"
-#include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkillBackpackComponent.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
 #include "LxARPG/LxSource/UI/Manager/LxUIManager.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Skill/LxSkillItem.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
 #include "LxARPG/LxSource/UI/ItemGrid/LxItemUIData.h"
 
@@ -47,7 +46,7 @@ bool ULxSkillBackpackWidget::OpenRuneAssembler(FGuid Id)
 {
 	if (auto* Active = ActiveRuneAssembler.Get(); Active && Active->GetParent()) return true;
 	auto* Character = Cast<ALxBaseCharacter>(GetOwningPlayerPawn());
-	auto* Backpack = Character ? Character->GetSkillBackpackComponent() : nullptr;
+	auto* Backpack = Character ? Character->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 	auto* Manager = GetOwningUIManager();
 	if (!Manager)
 	{
@@ -79,10 +78,10 @@ void ULxSkillBackpackWidget::HandleAuraCategoryClicked()
 	if (AuraCategoryTag.IsValid()) SwitchSkillTag(AuraCategoryTag);
 }
 
-void ULxSkillBackpackWidget::UpdateUIComponents(ULxCharacterDataTransferComponent* CharacterDataTransferComponent)
+void ULxSkillBackpackWidget::UpdateUIComponents(ULxCharacterDataTransactionComponent* InTransaction)
 {
-	BindDataTransferComponent(CharacterDataTransferComponent);
-	Super::UpdateUIComponents(CharacterDataTransferComponent);
+	BindTransaction(InTransaction);
+	Super::UpdateUIComponents(InTransaction);
 	UpdateSkillBackpack();
 }
 
@@ -97,7 +96,7 @@ void ULxSkillBackpackWidget::NativeDestruct()
 	if (auto* Button = Cast<UButton>(GetWidgetFromName(TEXT("查询投射物")))) Button->OnClicked.RemoveDynamic(this, &ThisClass::HandleProjectileCategoryClicked);
 	if (auto* Button = Cast<UButton>(GetWidgetFromName(TEXT("查询范围")))) Button->OnClicked.RemoveDynamic(this, &ThisClass::HandleAreaCategoryClicked);
 	if (auto* Button = Cast<UButton>(GetWidgetFromName(TEXT("查询光环")))) Button->OnClicked.RemoveDynamic(this, &ThisClass::HandleAuraCategoryClicked);
-	UnbindDataTransferComponent();
+	UnbindTransaction();
 	Super::NativeDestruct();
 }
 
@@ -121,7 +120,7 @@ void ULxSkillBackpackWidget::SwitchSkillTag(FGameplayTag NewSkillTag)
 
 void ULxSkillBackpackWidget::UpdateSkillBackpack()
 {
-	if (m_pCharacterDataTransferComponent == nullptr)
+	if (CharacterTransaction == nullptr)
 	{
 		SkillSlotList.Reset();
 		{
@@ -135,52 +134,52 @@ void ULxSkillBackpackWidget::UpdateSkillBackpack()
 	TArray<ULxItemSlotData*> SkillSlots;
 	if (CurrentSkillTagFilter.IsValid())
 	{
-		m_pCharacterDataTransferComponent->QuerySkillBackpackSlotsByTag(CurrentSkillTagFilter, SkillSlots);
+		CharacterTransaction->QuerySkillItemSlotsByTag(CurrentSkillTagFilter, SkillSlots);
 	}
 	else
 	{
-		m_pCharacterDataTransferComponent->GetAllSkillBackpackSlots(SkillSlots);
+		CharacterTransaction->GetAllSkillItemSlots(SkillSlots);
 	}
 	HandleSkillSlotsChanged(SkillSlots);
 }
 
-void ULxSkillBackpackWidget::BindDataTransferComponent(ULxCharacterDataTransferComponent* InDataTransferComponent)
+void ULxSkillBackpackWidget::BindTransaction(ULxCharacterDataTransactionComponent* InTransaction)
 {
-	if (m_pCharacterDataTransferComponent == InDataTransferComponent)
+	if (CharacterTransaction == InTransaction)
 	{
 		return;
 	}
 
-	UnbindDataTransferComponent();
-	m_pCharacterDataTransferComponent = InDataTransferComponent;
+	UnbindTransaction();
+	CharacterTransaction = InTransaction;
 
-	if (m_pCharacterDataTransferComponent == nullptr)
+	if (CharacterTransaction == nullptr)
 	{
 		return;
 	}
 
-	m_pCharacterDataTransferComponent->OnSkillBackpackChanged.RemoveAll(this);
-	m_pCharacterDataTransferComponent->OnSkillBackpackChanged.AddUObject(this, &ULxSkillBackpackWidget::HandleSkillSlotsChanged);
+	CharacterTransaction->OnSkillBackpackChanged.RemoveAll(this);
+	CharacterTransaction->OnSkillBackpackChanged.AddUObject(this, &ULxSkillBackpackWidget::HandleSkillSlotsChanged);
 }
 
-void ULxSkillBackpackWidget::UnbindDataTransferComponent()
+void ULxSkillBackpackWidget::UnbindTransaction()
 {
-	if (m_pCharacterDataTransferComponent == nullptr)
+	if (CharacterTransaction == nullptr)
 	{
 		return;
 	}
 
-	m_pCharacterDataTransferComponent->OnSkillBackpackChanged.RemoveAll(this);
-	m_pCharacterDataTransferComponent = nullptr;
+	CharacterTransaction->OnSkillBackpackChanged.RemoveAll(this);
+	CharacterTransaction = nullptr;
 }
 
 void ULxSkillBackpackWidget::HandleSkillSlotsChanged(const TArray<ULxItemSlotData*>& SkillSlots)
 {
 	SkillSlotList.Reset();
-	if (CurrentSkillTagFilter.IsValid() && m_pCharacterDataTransferComponent)
+	if (CurrentSkillTagFilter.IsValid() && CharacterTransaction)
 	{
 		TArray<ULxItemSlotData*> FilteredSlots;
-		m_pCharacterDataTransferComponent->QuerySkillBackpackSlotsByTag(CurrentSkillTagFilter, FilteredSlots);
+		CharacterTransaction->QuerySkillItemSlotsByTag(CurrentSkillTagFilter, FilteredSlots);
 		for (ULxItemSlotData* SlotData : FilteredSlots)
 		{
 			SkillSlotList.Add(SlotData);
@@ -193,11 +192,7 @@ void ULxSkillBackpackWidget::HandleSkillSlotsChanged(const TArray<ULxItemSlotDat
 			SkillSlotList.Add(SlotData);
 		}
 	}
-	{
-		TGuardValue<bool> Guard(bRestoringSkillSelection, true);
-		OnSkillListUpdated(GetSkillUIDataList());
-	}
-	RestoreSkillSelection();
+	RequestUIRefresh();
 }
 
 void ULxSkillBackpackWidget::ShowSkillDetails(UObject* SkillUIData)
@@ -228,4 +223,14 @@ void ULxSkillBackpackWidget::RestoreSkillSelection()
 	}
 	if (List) List->ClearSelection();
 	ShowSkillDetails(nullptr);
+}
+
+void ULxSkillBackpackWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	{
+		TGuardValue<bool> Guard(bRestoringSkillSelection, true);
+		OnSkillListUpdated(GetSkillUIDataList());
+	}
+	RestoreSkillSelection();
 }

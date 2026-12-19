@@ -18,6 +18,11 @@ class LXARPG_API ULxDialogueInteractionWidget : public ULxUIBaseObject
 {
 	GENERATED_BODY()
 
+private:
+	/** 显示最新对话文本和可选项快照。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
+
 public:
 	/** 设置共用占位头像及可复用的交互类型图标，布局仍由子蓝图负责。 */
 	ULxDialogueInteractionWidget(const FObjectInitializer& ObjectInitializer);

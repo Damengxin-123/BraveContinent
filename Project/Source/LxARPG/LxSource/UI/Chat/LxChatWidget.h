@@ -19,6 +19,16 @@ public:
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 
+	/** 打开聊天并把输入焦点放到消息框。 */
+	bool BeginChatInput();
+	/** 消息输入框是否正在接收键盘输入。 */
+	bool HasChatInputFocus() const;
+	/** 主动发言期间需要由布局管理器保留鼠标。 */
+	bool IsComposing() const { return bComposing || HasChatInputFocus(); }
+	/** 收起聊天并释放聊天输入焦点。 */
+	UFUNCTION(BlueprintCallable, Category="聊天界面|布局", DisplayName="关闭聊天")
+	void CloseChat();
+
 	/** 设置当前聊天界面绑定的玩家聊天组件。 */
 	UFUNCTION(BlueprintCallable, Category="聊天界面", DisplayName="设置玩家聊天组件")
 	void SetPlayerChatComponent(ULxPlayerChatComponent* InPlayerChatComponent);
@@ -56,6 +66,8 @@ public:
 	void OnChatMessageAdded(ULxUITextData* ChatMessageUIData);
 
 protected:
+	/** 只在聊天可见时构造文本行并通知列表。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
 	/** 玩家发言使用的富文本样式标签。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="聊天界面|文本样式", DisplayName="玩家发言样式标签", meta=(Categories="文本样式"))
 	FGameplayTag PlayerMessageStyleIDTag;
@@ -69,6 +81,15 @@ protected:
 	FGameplayTag DebugMessageStyleIDTag;
 
 private:
+	/** 新消息或发送成功后，重新计时并在阅读时间结束后收起。 */
+	void RestartMessageTimeout();
+	/** 阅读计时结束时避开正在编辑的输入框。 */
+	void HandleMessageTimeout();
+	/** 玩家是否主动打开了发言模式。 */
+	bool bComposing = false;
+	/** 聊天自动收起计时器。 */
+	FTimerHandle MessageTimeout;
+
 	/** 处理聊天组件广播的单条新消息。 */
 	UFUNCTION()
 	void HandleChatMessageReceived(const FLxChatMessageData& InMessageData);
@@ -96,6 +117,12 @@ private:
 	FGameplayTag GetMessageStyleIDTag(ELxChatMessageSourceType InSourceType) const;
 
 private:
+	/** 聊天组件最后发布的完整消息列表。 */
+	UPROPERTY(Transient)
+	TArray<FLxChatMessageData> MessageSnapshot;
+	/** 合并隐藏期间的新增提示，恢复显示时滚动到最后。 */
+	bool bHasNewMessage = false;
+
 	/** 当前绑定的玩家聊天组件。 */
 	UPROPERTY(Transient)
 	TObjectPtr<ULxPlayerChatComponent> PlayerChatComponent = nullptr;

@@ -16,6 +16,11 @@ UCLASS(Abstract, Blueprintable, DisplayName="局域网窗口界面")
 class LXARPG_API ULxLANPanelWidget : public ULxUIBaseObject
 {
     GENERATED_BODY()
+
+private:
+	/** 根据联机及好友系统的最新状态刷新房间列表。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
 public:
     /** 读取主机和访客快照并实例化蓝图条目，保持原生层不创建布局。 */
     UFUNCTION(BlueprintCallable, Category="界面|联机", DisplayName="刷新局域网窗口")

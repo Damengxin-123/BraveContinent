@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "Styling/SlateTypes.h"
 #include "LxRichTextTypes.h"
 #include "LxRichTextWidget.generated.h"
@@ -11,7 +11,7 @@ class URichTextBlock;
 
 /** 扩展富文本控件，统一配置 RichTextBlock 样式表和项目内置装饰器。 */
 UCLASS(Blueprintable, meta=(DisplayName="扩展富文本控件"))
-class LXARPG_API ULxRichTextWidget : public UUserWidget
+class LXARPG_API ULxRichTextWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
 

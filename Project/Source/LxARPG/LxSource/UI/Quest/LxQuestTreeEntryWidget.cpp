@@ -70,11 +70,17 @@ void ULxQuestTreeEntryWidget::RefreshQuestTreeItem()
 		default: State = NSLOCTEXT("LxQuestTree", "NotAccepted", "未接取"); break;
 		}
 	}
-	SetText(TEXT("任务状态"), State);
+	SetText(TEXT("任务状态"), ItemData && !ItemData->bIsSeries ? State : FText());
 	if (auto* Text = Cast<UTextBlock>(GetWidgetFromName(TEXT("任务状态")))) Text->SetColorAndOpacity(Color);
 	SetText(TEXT("系列进度"), ItemData && ItemData->bIsSeries
-		? FText::Format(NSLOCTEXT("LxQuestTree", "SeriesProgress", "已完成 {0} / {1}"), FText::AsNumber(ItemData->CompletedCount), FText::AsNumber(ItemData->TotalCount)) : FText::GetEmpty());
-	SetText(TEXT("展开标记"), ItemData && ItemData->bIsSeries ? FText::FromString(ItemData->bExpanded ? TEXT("v") : TEXT(">")) : FText::GetEmpty());
+		? FText::Format(NSLOCTEXT("LxQuestTree", "SeriesCounter", "{0} / {1}"), FText::AsNumber(ItemData->CompletedCount), FText::AsNumber(ItemData->TotalCount)) : FText::GetEmpty());
+	SetText(TEXT("展开标记"), ItemData && ItemData->bIsSeries ? FText::FromString(ItemData->bExpanded ? TEXT("▼") : TEXT("▶")) : FText::GetEmpty());
+	if (auto* Background = GetWidgetFromName(TEXT("树项背景")))
+		Background->SetVisibility(ItemData && ItemData->bIsSeries ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (auto* Lower = GetWidgetFromName(TEXT("树线下段")))
+		Lower->SetRenderOpacity(ItemData && !ItemData->bLastInSeries ? 1.f : 0.f);
+	if (auto* Branch = GetWidgetFromName(TEXT("子任务连线")))
+		Branch->SetVisibility(ItemData && ItemData->Depth > 0 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (auto* Selection = GetWidgetFromName(TEXT("任务选中底色")))
 		Selection->SetVisibility(ItemData && ItemData->bSelected ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (auto* Dot = Cast<UBorder>(GetWidgetFromName(TEXT("任务状态色点"))))

@@ -1,5 +1,5 @@
 #include "LxShortcutBarWidget.h"
-#include "LxARPG/LxSource/Model/Item/EquipmentVisual/LxEquipmentVisualComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "Components/Button.h"
 #include "LxSource/Model/Item/DataType/Equipment/LxEquipment.h"
@@ -9,12 +9,10 @@
 #include "Engine/World.h"
 #include "LxARPG/LxSource/Model/Input/DataType/LxInputActionConfig.h"
 #include "LxARPG/LxSource/Systems/SaveSystem/LxPlayerSettingsSubsystem.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/Systems/SaveSystem/LxCharacterSaveComponent.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ItemBase/LxItemBase.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Skill/LxSkillItem.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
-#include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkillCastComponent.h"
 #include "LxARPG/LxSource/Model/PlayerControl/Logic/LxPlayerAimModule.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
 #include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
@@ -30,18 +28,24 @@ namespace
 	}
 }
 
-void ULxShortcutBarWidget::UpdateUIComponents(ULxCharacterDataTransferComponent* CharacterDataTransferComponent)
+void ULxShortcutBarWidget::UpdateUIComponents(ULxCharacterDataTransactionComponent* InTransaction)
 {
-	if (m_pCharacterDataTransferComponent) m_pCharacterDataTransferComponent->OnEquipmentChanged.RemoveAll(this);
+	if (CharacterTransaction)
+	{
+		CharacterTransaction->OnAppearanceChanged.RemoveAll(this);
+		if (CharacterTransaction->ShortcutReceiver.IsBoundToObject(this))
+			CharacterTransaction->ShortcutReceiver.Unbind();
+	}
 	CancelShortcutUse();
 	ClearShortcutSelection();
-	Super::UpdateUIComponents(CharacterDataTransferComponent);
+	Super::UpdateUIComponents(InTransaction);
+	RegisterShortcutInputActions();
 	BindBasicAttackSlot();
 	for (const auto& Pair : ShortcutGridMap)
 	{
 		if (Pair.Value)
 		{
-			Pair.Value->UpdateUIComponents(CharacterDataTransferComponent);
+			Pair.Value->UpdateUIComponents(InTransaction);
 			SetupShortcutItemGrid(Pair.Value, Pair.Key);
 		}
 	}
@@ -59,7 +63,12 @@ void ULxShortcutBarWidget::NativeConstruct()
 
 void ULxShortcutBarWidget::NativeDestruct()
 {
-	if (m_pCharacterDataTransferComponent) m_pCharacterDataTransferComponent->OnEquipmentChanged.RemoveAll(this);
+	if (CharacterTransaction)
+	{
+		CharacterTransaction->OnAppearanceChanged.RemoveAll(this);
+		if (CharacterTransaction->ShortcutReceiver.IsBoundToObject(this))
+			CharacterTransaction->ShortcutReceiver.Unbind();
+	}
 	if (BasicButton) BasicButton->OnClicked.RemoveDynamic(this, &ThisClass::SelectBasicAttack);
 	BasicWeapon.Reset();
 	CancelShortcutUse();
@@ -70,11 +79,11 @@ void ULxShortcutBarWidget::NativeDestruct()
 void ULxShortcutBarWidget::BindBasicAttackSlot()
 {
 	TArray<ULxItemSlotData*> Slots;
-	if (m_pCharacterDataTransferComponent)
+	if (CharacterTransaction)
 	{
-		m_pCharacterDataTransferComponent->OnEquipmentChanged.RemoveAll(this);
-		m_pCharacterDataTransferComponent->OnEquipmentChanged.AddUObject(this, &ThisClass::HandleEquipmentChanged);
-		m_pCharacterDataTransferComponent->GetAllEquipment(Slots);
+		CharacterTransaction->OnAppearanceChanged.RemoveAll(this);
+		CharacterTransaction->OnAppearanceChanged.AddUObject(this, &ThisClass::HandleEquipmentChanged);
+		CharacterTransaction->GetAllEquipment(Slots);
 	}
 	HandleEquipmentChanged(Slots);
 }
@@ -89,22 +98,13 @@ void ULxShortcutBarWidget::HandleEquipmentChanged(const TArray<ULxItemSlotData*>
 		ClearShortcutSelection();
 		BasicWeapon = Weapon;
 	}
-	if (BasicGrid)
-	{
-		BasicGrid->SetStaticItemPreview(Weapon ? Weapon->ItemIDTag() : FGameplayTag());
-		BasicGrid->SetShortcutSelected(HasBasicAttack() && !SelectedShortcutGrid);
-	}
-	if (BasicButton)
-	{
-		BasicButton->SetIsEnabled(HasBasicAttack());
-		BasicButton->SetToolTipText(FText::FromString(Weapon ? TEXT("武器普攻") : TEXT("徒手普攻")));
-	}
+	RequestUIRefresh();
 }
 
 bool ULxShortcutBarWidget::HasBasicAttack() const
 {
 	const APawn* Pawn = GetOwningPlayerPawn();
-	const auto* Actions = Pawn ? Pawn->FindComponentByClass<ULxEquipmentVisualComponent>() : nullptr;
+	const auto* Actions = Pawn ? Pawn->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 	return BasicWeapon.IsValid() || (Actions && Actions->SupportsPunch());
 }
 
@@ -179,7 +179,7 @@ bool ULxShortcutBarWidget::SelectShortcutGrid(ULxItemGridWidget* InItemGridWidge
 	}
 
 	const auto* Pawn = GetOwningPlayerPawn();
-	const auto* Weapon = Pawn ? Pawn->FindComponentByClass<ULxEquipmentVisualComponent>() : nullptr;
+	const auto* Weapon = Pawn ? Pawn->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 	auto* Skill = InItemGridWidget->GetCurrentSkillItem();
 	const bool bKeepHoldingSkill = bUsingSelectedShortcut && ActiveHeldCastModule && Skill
 		&& !(Weapon && Weapon->IsBasicAttackSkill(Skill->ItemIDTag()));
@@ -231,8 +231,8 @@ bool ULxShortcutBarWidget::BeginUseSelectedShortcut()
 		// 输入分发与界面鼠标事件可能同时到达，同一次按住只提交一个开始请求。
 		return true;
 	}
-	auto* Pawn = GetOwningPlayerPawn();
-	auto* Weapon = Pawn ? Pawn->FindComponentByClass<ULxEquipmentVisualComponent>() : nullptr;
+	auto* Pawn = CharacterTransaction ? CharacterTransaction->GetOwner() : GetOwningPlayerPawn();
+	auto* Weapon = Pawn ? Pawn->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 	if (!SelectedShortcutGrid)
 	{
 		bUsingSelectedShortcut = StartHeldBasicAttack(Weapon, FGameplayTag());
@@ -247,6 +247,13 @@ bool ULxShortcutBarWidget::BeginUseSelectedShortcut()
 	if (!SelectedItem)
 	{
 		return false;
+	}
+
+	static const FGameplayTag ArrowTag = FGameplayTag::RequestGameplayTag(TEXT("物品.材料.箭矢"));
+	if (SelectedItem->ItemIDTag().MatchesTag(ArrowTag))
+	{
+		bUsingSelectedShortcut = Weapon && Weapon->HasBow() && StartHeldBasicAttack(Weapon, FGameplayTag());
+		return bUsingSelectedShortcut;
 	}
 
 	if (SelectedItem->ItemType() != ELxItemType::Skill)
@@ -264,7 +271,7 @@ bool ULxShortcutBarWidget::BeginUseSelectedShortcut()
 	return bUsingSelectedShortcut;
 }
 
-bool ULxShortcutBarWidget::StartHeldBasicAttack(ULxEquipmentVisualComponent* Actions, FGameplayTag Skill)
+bool ULxShortcutBarWidget::StartHeldBasicAttack(ULxCharacterDataTransactionComponent* Actions, FGameplayTag Skill)
 {
 	if (!Actions || !Actions->BeginBasicAttack(Skill)) return false;
 	ActiveBasicAttack = Actions;
@@ -293,9 +300,9 @@ bool ULxShortcutBarWidget::EndUseSelectedShortcut()
 
 void ULxShortcutBarWidget::CancelShortcutUse()
 {
-	if (auto* Actions = ActiveBasicAttack.Get()) Actions->ServerCancelHeldAttack();
+	if (auto* Actions = ActiveBasicAttack.Get()) Actions->CancelCombatAction();
 	ActiveBasicAttack.Reset();
-	ULxSkillCastModule* Previous = ActiveHeldCastModule;
+	ULxCharacterDataTransactionComponent* Previous = ActiveHeldCastModule;
 	ActiveHeldCastModule = nullptr;
 	bUsingSelectedShortcut = false;
 	if (Previous) Previous->StopHeldSkillCast(true);
@@ -308,8 +315,8 @@ bool ULxShortcutBarWidget::SetupShortcutItemGrid(ULxItemGridWidget* InItemGridWi
 		return false;
 	}
 
-	AActor* Character = InItemGridWidget->m_pCharacterDataTransferComponent
-		? InItemGridWidget->m_pCharacterDataTransferComponent->GetOwner() : InItemGridWidget->GetOwningPlayerPawn();
+	AActor* Character = InItemGridWidget->CharacterTransaction
+		? InItemGridWidget->CharacterTransaction->GetOwner() : InItemGridWidget->GetOwningPlayerPawn();
 	ULxCharacterSaveComponent* Save = Character ? Character->FindComponentByClass<ULxCharacterSaveComponent>() : nullptr;
 	ULxItemSlotData* ShortcutSlot = Save ? Save->GetShortcutSlot(ShortcutInputActionToIndex(InInputActionID)) : nullptr;
 	if (!ShortcutSlot)
@@ -369,13 +376,8 @@ FReply ULxShortcutBarWidget::NativeOnMouseWheel(const FGeometry& InGeometry, con
 
 void ULxShortcutBarWidget::RegisterShortcutInputActions()
 {
-	for (int32 Index = static_cast<int32>(ELxInputActionID::Shortcut0); Index <= static_cast<int32>(ELxInputActionID::Shortcut9); ++Index)
-	{
-		RegisterInputActionReceive(static_cast<ELxInputActionID>(Index));
-	}
-
-	RegisterInputActionReceive(ELxInputActionID::ShortcutUse);
-	RegisterInputActionReceive(ELxInputActionID::ShortcutSwitch);
+	if (CharacterTransaction)
+		CharacterTransaction->ShortcutReceiver.BindUObject(this, &ThisClass::HandleInputValue);
 }
 
 bool ULxShortcutBarWidget::HandleShortcutPressed(ELxInputActionID InInputActionID)
@@ -436,7 +438,7 @@ bool ULxShortcutBarWidget::SelectShortcutByOffset(int32 InOffset)
 bool ULxShortcutBarWidget::StartOrSwitchHeldSkill(ULxSkillItem* InSkillItem, const bool bSwitchSkill)
 {
 	const ALxBaseCharacter* Character = Cast<ALxBaseCharacter>(GetOwningPlayerPawn());
-	ULxSkillCastModule* CastModule = Character ? Character->GetSkillCastComponent() : nullptr;
+	ULxCharacterDataTransactionComponent* CastModule = Character ? Character->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 	if (!InSkillItem || !CastModule)
 	{
 		return false;
@@ -445,7 +447,7 @@ bool ULxShortcutBarWidget::StartOrSwitchHeldSkill(ULxSkillItem* InSkillItem, con
 	FLxSkillCastContext Context = CastModule->MakeSkillCastContext(InSkillItem);
 	if (const ALxPlayerCharacter* Player = Cast<ALxPlayerCharacter>(Character))
 	{
-		if (ULxPlayerAimModule* Aim = Player->GetPlayerAimComponent())
+		if (ULxCharacterDataTransactionComponent* Aim = Player->FindComponentByClass<ULxCharacterDataTransactionComponent>())
 		{
 			Context = Aim->MakeAimSkillCastContext(InSkillItem);
 		}
@@ -504,4 +506,20 @@ bool ULxShortcutBarWidget::IsShortcutInputActionID(ELxInputActionID InInputActio
 {
 	return InInputActionID >= ELxInputActionID::Shortcut0
 		&& InInputActionID <= ELxInputActionID::Shortcut9;
+}
+
+void ULxShortcutBarWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	ULxEquipment* Weapon = Cast<ULxEquipment>(BasicWeapon.Get());
+	if (BasicGrid)
+	{
+		BasicGrid->SetStaticItemPreview(Weapon ? Weapon->ItemIDTag() : FGameplayTag());
+		BasicGrid->SetShortcutSelected(HasBasicAttack() && !SelectedShortcutGrid);
+	}
+	if (BasicButton)
+	{
+		BasicButton->SetIsEnabled(HasBasicAttack());
+		BasicButton->SetToolTipText(FText::FromString(Weapon ? TEXT("武器普攻") : TEXT("徒手普攻")));
+	}
 }

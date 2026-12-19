@@ -1,4 +1,7 @@
 #include "LxLANSubsystem.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "LxARPG/Development/LxSmokeTests.h"
+#endif
 #include "LxARPG/LxSource/Systems/DedicatedAccounts/LxDedicatedAccounts.h"
 #include "LxARPG/LxSource/Systems/MainMenu/LxAccountSyncSubsystem.h"
 
@@ -291,8 +294,12 @@ void ULxLANSubsystem::SetHostingEnabled(bool bEnabled)
     if (bRemote || IsBusy()) { SetStatus(TEXT("当前连接操作完成后才能修改主机设置。")); return; }
     bHostingRequested = bEnabled;
     auto* Preferences = GetMutableDefault<ULxMenuPreferences>(); Preferences->bLANHostingEnabled = bEnabled;
-    FString SmokeRole;
-    if (!FParse::Value(FCommandLine::Get(), TEXT("LxLANSmokeRole="), SmokeRole)) Preferences->SaveConfig();
+#if WITH_DEV_AUTOMATION_TESTS
+    if (!LxLANSmoke::UsesTemporaryPreferences())
+#endif
+    {
+        Preferences->SaveConfig();
+    }
     if (!bEnabled && bHosting) { BeginHostExit(false, false); return; }
     if (bEnabled) OnLocalGameplayReady();
     else SetStatus(TEXT("局域网联机已关闭。"));
@@ -327,10 +334,7 @@ void ULxLANSubsystem::StartHosting()
     if (Menu) for (const auto& World : Menu->GetWorlds()) if (World.ID == Menu->GetSelectedWorldID()) WorldName = World.Name;
     FString RoomName = (Character ? Character->Name : TEXT("旅人")) + TEXT("的世界");
 #if WITH_DEV_AUTOMATION_TESTS
-    // 验收进程用随机目录标识房间，访客不会误入局域网内的真实玩家房间。
-    FString SmokeRole, SmokePrefix;
-    if (FParse::Value(FCommandLine::Get(), TEXT("LxLANSmokeRole="), SmokeRole)
-        && FParse::Value(FCommandLine::Get(), TEXT("LxMenuSavePrefix="), SmokePrefix) && SmokePrefix.StartsWith(TEXT("LxLANSmoke_"))) RoomName = SmokePrefix;
+    LxLANSmoke::OverrideRoomName(RoomName);
 #endif
     Settings.Set(FName(TEXT("LX_ROOM")), RoomName, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
     Settings.Set(FName(TEXT("LX_WORLD")), WorldName, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
@@ -417,8 +421,12 @@ void ULxLANSubsystem::CancelHostExit(const FString& Message)
     {
         bHostingRequested = true;
         auto* Preferences = GetMutableDefault<ULxMenuPreferences>(); Preferences->bLANHostingEnabled = true;
-        FString SmokeRole;
-        if (!FParse::Value(FCommandLine::Get(), TEXT("LxLANSmokeRole="), SmokeRole)) Preferences->SaveConfig();
+#if WITH_DEV_AUTOMATION_TESTS
+        if (!LxLANSmoke::UsesTemporaryPreferences())
+#endif
+        {
+            Preferences->SaveConfig();
+        }
         UpdateAdvertisement();
         if (auto* Account = GetGameInstance()->GetSubsystem<ULxAccountSyncSubsystem>()) Account->UpdateFriendPresence();
     }

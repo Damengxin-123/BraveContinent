@@ -412,10 +412,13 @@ class LXARPG_API ULxCompanionBehaviorTree : public ULxEventBehaviorTree
 {
 	GENERATED_BODY()
 public:
-	/** 队友和守护中的召唤物参与战斗的范围。 */
+	/** 守护状态只在队长周围此范围内迎敌，越界即回防。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="伙伴|协战", meta=(DisplayName="守护半径（米）", Units="m", ClampMin="1.00", Delta="0.01"))
+	float GuardRadiusMeters = 5.00f;
+	/** 召唤物主动攻击与队友协战的索敌范围。 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="伙伴|协战", meta=(DisplayName="协战范围", Units="m", ClampMin="0.10"))
 	float AssistRadiusMeters = 12.00f;
-	/** 队友和守护中的召唤物超距后回队，普通攻击结束，死战不受此限制。 */
+	/** 伙伴主动索敌和追击时允许离开队长的最大距离；死战单独执行。 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="伙伴|协战", meta=(DisplayName="最大离队距离", Units="m", ClampMin="1.00"))
 	float LeashMeters = 20.00f;
 	/** 角色没有可用普攻动作和技能时的基础近身伤害，设为零可禁用。 */
@@ -435,7 +438,7 @@ public:
 	ULxTeammateBehaviorTree();
 };
 
-/** 召唤物按主人命令行动，仅守护时自主寻找协战目标。 */
+/** 召唤物按主人切换的状态主动索敌或近身守护，并可执行临时指令。 */
 UCLASS(BlueprintType, meta=(DisplayName="召唤物行为树"))
 class LXARPG_API ULxSummonBehaviorTree : public ULxCompanionBehaviorTree
 {

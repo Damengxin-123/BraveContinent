@@ -224,7 +224,7 @@ FAutoConsoleCommand WideDetailCommand(TEXT("Continent.WideDetails"),TEXT("布置
 void PortScenes()
 {
     UWorld* W=TargetWorld(TEXT("岛上景物"));
-    if(!W || !W->GetWorldSettings()->ActorHasTag(TEXT("独立群岛"))) return;
+    if(!W || (!W->GetWorldSettings()->ActorHasTag(TEXT("独立群岛")) && !W->GetWorldSettings()->ActorHasTag(TEXT("群岛已并入大陆")))) return;
     TArray<AActor*> Interiors;
     if(PlaceExpanseBatches(W,FPaths::ProjectSavedDir()/TEXT("Islands"),Interiors))
     {
@@ -239,7 +239,7 @@ FAutoConsoleCommand ShoreDetailCommand(TEXT("Continent.IslandLife"),TEXT("布置
 void SkerryDecor()
 {
     UWorld* W=TargetWorld(TEXT("碎岛风物"));
-    if(!W || !W->GetWorldSettings()->ActorHasTag(TEXT("独立近岸碎岛"))) return;
+    if(!W || (!W->GetWorldSettings()->ActorHasTag(TEXT("独立近岸碎岛")) && !W->GetWorldSettings()->ActorHasTag(TEXT("群岛已并入大陆")))) return;
     TArray<AActor*> Unused;
     if(PlaceExpanseBatches(W,FPaths::ProjectSavedDir()/TEXT("Skerries"),Unused))
     {
@@ -257,7 +257,7 @@ void RememberSkerryView(const TArray<FString>& Args)
     UWorld* W=GEditor->GetEditorWorldContext().World();
     if(!W || W->GetPackage()->GetName()!=TEXT("/Game/项目内容/关卡/勇者大陆地图")) return;
     AWorldSettings* WS=W->GetWorldSettings();
-    if(!WS->ActorHasTag(TEXT("独立近岸碎岛"))) return;
+    if(!WS->ActorHasTag(TEXT("独立近岸碎岛")) && !WS->ActorHasTag(TEXT("群岛已并入大陆"))) return;
     for(int32 I=1;I<10 && I<WS->GetMaxNumberOfBookmarks();++I)
     {
         FName Key(*FString::Printf(TEXT("碎岛视角_%s_%d"),*Args[0],I));

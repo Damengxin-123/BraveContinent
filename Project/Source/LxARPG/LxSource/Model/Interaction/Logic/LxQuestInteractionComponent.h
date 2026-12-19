@@ -5,7 +5,7 @@
 #include "LxARPG/LxSource/Model/Quest/DataType/LxQuestHint.h"
 #include "LxQuestInteractionComponent.generated.h"
 
-class ULxCharacterDataTransferComponent;
+class ULxCharacterDataTransactionComponent;
 class ULxPlayerInteractionModule;
 struct FLxQuestNodeDefinition;
 
@@ -41,9 +41,12 @@ public:
 		ULxPlayerInteractionModule* PlayerInteractionComponent) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
+    /** 获取交付任务扣除的目标名称及总数量，其他任务返回空文本。 */
+    FText GetDeliveryConfirmation() const;
+
 private:
-	/** 从交互发起者获取统一的角色数据中转组件。 */
-	static ULxCharacterDataTransferComponent* ResolveDataTransferComponent(
+	/** 从交互发起者获取统一的角色数据事务接口组件。 */
+	static ULxCharacterDataTransactionComponent* ResolveTransaction(
 		const ULxPlayerInteractionModule* PlayerInteractionComponent);
 
 	/** 从静态任务索引读取当前节点定义，供交互校验和提交奖励使用。 */

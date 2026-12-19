@@ -8,7 +8,7 @@
 #include "LxARPG/LxSource/Model/Style/RichText/LxRichTextStyleTypes.h"
 #include "LxProfessionTypes.generated.h"
 
-class ULxCharacterDataTransferComponent;
+class ULxCharacterDataTransactionComponent;
 class ULxProfessionDefinition;
 class UTexture2D;
 
@@ -89,6 +89,10 @@ enum class ELxProfessionLearnFailureReason : uint8
 	DependencyNotSatisfied	UMETA(DisplayName="前置职业不满足"),
 	AttributeNotSatisfied	UMETA(DisplayName="属性不满足"),
 	StateNotSatisfied		UMETA(DisplayName="状态不满足"),
+	/** 职业要求指定种族。 */
+	RaceNotSatisfied UMETA(DisplayName="种族不满足"),
+	/** 已有职业与目标职业互斥。 */
+	ConflictingProfession UMETA(DisplayName="已有互斥职业"),
 };
 
 /** 职业属性学习要求。 */
@@ -282,8 +286,8 @@ namespace LxProfessionDisplayTools
 	LXARPG_API FString MakeRichTextWithDefaultStyle(const FLxRichStyledText& InStyledText, const FString& InSuffix = FString());
 
 	/** 组织职业学习需求的最终富文本。 */
-	LXARPG_API FLxProfessionRichDisplayTextResult BuildRequirementDisplayText(const ULxProfessionDefinition* InProfessionDefinition, const ULxCharacterDataTransferComponent* InDataTransferComponent);
+	LXARPG_API FLxProfessionRichDisplayTextResult BuildRequirementDisplayText(const ULxProfessionDefinition* InProfessionDefinition, const ULxCharacterDataTransactionComponent* InTransaction);
 
 	/** 组织职业影响规则的最终富文本。 */
-	LXARPG_API FLxProfessionRichDisplayTextResult BuildInfluenceDisplayText(const ULxProfessionDefinition* InProfessionDefinition, const ULxCharacterDataTransferComponent* InDataTransferComponent);
+	LXARPG_API FLxProfessionRichDisplayTextResult BuildInfluenceDisplayText(const ULxProfessionDefinition* InProfessionDefinition, const ULxCharacterDataTransactionComponent* InTransaction);
 }

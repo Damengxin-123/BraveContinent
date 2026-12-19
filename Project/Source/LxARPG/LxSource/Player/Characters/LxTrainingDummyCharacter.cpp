@@ -1,4 +1,5 @@
 #include "LxTrainingDummyCharacter.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "LxCharacterIDTags.h"
 
@@ -9,10 +10,7 @@
 #include "Components/WidgetComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
-#include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
-#include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterFactionAttributeObject.h"
 #include "LxARPG/LxSource/Model/Damage/DataType/LxDamageCalculationTypes.h"
-#include "LxARPG/LxSource/Model/Effect/Logic/LxCharacterEffectComponent.h"
 #include "LxARPG/LxSource/Model/Tags/LxAttributeEntryTags.h"
 #include "LxARPG/LxSource/UI/WorldSpace/TrainingDummy/LxTrainingDummyDamageWidget.h"
 #include "Materials/MaterialInterface.h"
@@ -115,9 +113,9 @@ void ALxTrainingDummyCharacter::InitialCharacterInformation()
 	if (HasAuthority())
 	{
 		InitializeTrainingAttributes();
-		if (ULxCharacterAttributeComponent* Attributes = GetCharacterAttributeComponent())
+		if (ULxCharacterDataTransactionComponent* Attributes = FindComponentByClass<ULxCharacterDataTransactionComponent>())
 		{
-			if (ULxCharacterFactionAttributeObject* Faction = Attributes->GetFactionAttributeObject())
+			if (ULxCharacterDataTransactionComponent* Faction = Attributes)
 			{
 				FLxCharacterFactionData MonsterFaction;
 				const FGameplayTag MonsterTag = FGameplayTag::RequestGameplayTag(FName(TEXT("阵营.种类.怪物")), false);
@@ -129,7 +127,7 @@ void ALxTrainingDummyCharacter::InitialCharacterInformation()
 		}
 	}
 
-	if (ULxCharacterEffectComponent* Effects = GetCharacterEffectComponent())
+	if (ULxCharacterDataTransactionComponent* Effects = FindComponentByClass<ULxCharacterDataTransactionComponent>())
 	{
 		Effects->OnCharacterDamageReceived.AddUniqueDynamic(this, &ALxTrainingDummyCharacter::HandleTrainingDummyDamage);
 	}
@@ -141,7 +139,7 @@ void ALxTrainingDummyCharacter::InitialCharacterInformation()
 
 void ALxTrainingDummyCharacter::InitializeTrainingAttributes()
 {
-	ULxCharacterAttributeComponent* Attributes = GetCharacterAttributeComponent();
+	ULxCharacterDataTransactionComponent* Attributes = FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	if (!Attributes)
 	{
 		return;
@@ -274,7 +272,7 @@ void ALxTrainingDummyCharacter::GetLifetimeReplicatedProps(TArray<FLifetimePrope
 
 void ALxTrainingDummyCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	if (ULxCharacterEffectComponent* Effects = GetCharacterEffectComponent())
+	if (ULxCharacterDataTransactionComponent* Effects = FindComponentByClass<ULxCharacterDataTransactionComponent>())
 	{
 		Effects->OnCharacterDamageReceived.RemoveDynamic(this, &ALxTrainingDummyCharacter::HandleTrainingDummyDamage);
 	}

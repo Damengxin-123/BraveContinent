@@ -22,6 +22,11 @@ public:
 	static bool ConfigureSeries(ULxQuestSeriesAsset* Series, UDataTable* Registry, FGameplayTag Id,
 		const TArray<FLxQuestNodeDefinition>& Quests, const TArray<FLxQuestNodeLink>& Links);
 
+	/** 追加顺序阶段。前置留空时从系列新增入口，已有任务或图形连线继续保留。 */
+	UFUNCTION(BlueprintCallable, Category="任务系列|配置", DisplayName="追加顺序任务")
+	static bool AppendSequentialQuests(ULxQuestSeriesAsset* Series, FGameplayTag PreviousId,
+		const TArray<FLxQuestNodeDefinition>& Quests);
+
 	/** 为已有角色追加任务和教学节点，保留原节点、连线、位置和标识。 */
 	UFUNCTION(BlueprintCallable, Category="任务|编辑器", DisplayName="追加委托与教学")
 	static bool AppendCommissions(ULxInteractionTreeAsset* Tree, ULxQuestSeriesAsset* Series,

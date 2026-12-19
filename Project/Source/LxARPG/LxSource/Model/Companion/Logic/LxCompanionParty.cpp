@@ -1,3 +1,4 @@
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxCompanionComponent.h"
 #include "LxCompanionCombat.h"
 #include "LxDriverSeatComponent.h"
@@ -7,10 +8,7 @@
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
-#include "LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
 #include "LxSource/Model/Attribute/Logic/LxCharacterBaseAttributeSet.h"
-#include "LxSource/Model/Profession/Logic/LxCharacterProfessionComponent.h"
-#include "LxSource/Model/Skill/Logic/Skill/LxSkillCastComponent.h"
 #include "LxSource/Model/Tags/LxAttributeEntryTags.h"
 #include "LxSource/Model/PlayerControl/Logic/LxPlayerInteractionModule.h"
 #include "LxSource/Model/PlayerControl/Logic/LxPlayerInteractionProbeComponent.h"
@@ -115,12 +113,26 @@ ALxPlayerCharacter* ULxCompanionComponent::GetActiveLeader() const
 {
 	auto* Player = Cast<ALxPlayerCharacter>(GetOwner());
 	return !bClearingParty && IsValid(Player) && Cast<APlayerController>(Player->GetController())
-		&& Player->GetCharacterAttributeComponent()->IsCharacterAlive() ? Player : nullptr;
+		&& Player->FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive() ? Player : nullptr;
 }
 
 const FLxCompanionMember* ULxCompanionComponent::FindMember(const ALxAICharacter* Character) const
 {
 	return Character ? Members.FindByPredicate([Character](const auto& M) { return M.Character == Character; }) : nullptr;
+}
+
+FVector ULxCompanionComponent::GetGuardPosition(const ALxAICharacter* Character, float DistanceMeters) const
+{
+	int32 Slot = 0;
+	int32 Count = 0;
+	for (const auto& Member : Members)
+	{
+		if (Member.Kind != ELxCompanionKind::Summon || Member.Order != ELxSummonOrder::Guard) continue;
+		if (Member.Character == Character) Slot = Count;
+		++Count;
+	}
+	const double Angle = 2.00 * UE_PI * Slot / FMath::Max(Count, 1);
+	return GetOwner()->GetActorLocation() + FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.00) * (DistanceMeters * 100.00);
 }
 
 ALxAICharacter* ULxCompanionComponent::GetSelectedSummon() const
@@ -140,10 +152,11 @@ bool ULxCompanionComponent::CanInteractWith(const ALxAICharacter* Character) con
 {
 	const auto* Player = GetActiveLeader();
 	if (!Player || IsDriving() || !IsValid(Character) || Character->GetWorld() != GetWorld()
-		|| !Character->GetCharacterAttributeComponent()->IsCharacterAlive() || HasDriver(Character)) return false;
+		|| !Character->FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive() || HasDriver(Character)) return false;
 	if (Character->GetPartyLeader())
 	{
-		if (Character->GetPartyLeader() != Player || !FindMember(Character)) return false;
+		const auto* Member = FindMember(Character);
+		if (Character->GetPartyLeader() != Player || !Member || Member->Kind != ELxCompanionKind::Teammate) return false;
 	}
 	else if (!Character->bRecruitable || Character->IsSummonedCompanion() || !HasRoom(ELxCompanionKind::Teammate)
 		|| Character->GetCurrentHealthRatio() <= 0.00f || Character->IsPlayerControlled()) return false;
@@ -243,10 +256,13 @@ bool ULxCompanionComponent::ConvertWildTarget(ALxAICharacter* Target, float Rang
 	const FGameplayTag Profession = FGameplayTag::RequestGameplayTag(
 		bRaise ? TEXT("职业.战斗.召唤师.亡灵法师") : TEXT("职业.战斗.召唤师.驯兽师"));
 	FLxProfessionRuntimeData Learned;
-	const auto* Jobs = Player->GetCharacterProfessionComponent();
-	if (!Jobs || !Jobs->GetProfessionRuntimeData(Profession, Learned)) return false;
+	const auto* Jobs = Player->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+	const FGameplayTag BeastKing = FGameplayTag::RequestGameplayTag(TEXT("职业.战斗.召唤师.荒野兽王"), false);
+	const bool bHasTaming = !bRaise && Jobs && BeastKing.IsValid() && Jobs->HasProfession(BeastKing);
+	if (!Jobs || (!Jobs->GetProfessionRuntimeData(Profession, Learned) && !bHasTaming)) return false;
 	const FVector Point = Target->GetCompanionTargetLocation();
-	if (FVector::DistSquared(Player->GetActorLocation(), Point) > FMath::Square(RangeMeters * 100.00)
+	const float EffectiveRange = bRaise ? RangeMeters : RangeMeters * Player->GetWildSenseMultiplier();
+	if (FVector::DistSquared(Player->GetActorLocation(), Point) > FMath::Square(EffectiveRange * 100.00)
 		|| !HasClearPath(Player, Point, Target)) return false;
 	return Join(Target, ELxCompanionKind::Summon);
 }
@@ -257,15 +273,15 @@ bool ULxCompanionComponent::Join(ALxAICharacter* Character, ELxCompanionKind Kin
 	if (!Player || !Player->HasAuthority() || !IsValid(Character) || Character->GetWorld() != GetWorld()
 		|| Character->GetPartyLeader() || Character->IsPlayerControlled() || !HasRoom(Kind) || HasDriver(Character)
 		|| (GetNetMode() != NM_Standalone && !Character->GetIsReplicated())) return false;
-	auto* Attributes = Character->GetCharacterAttributeComponent();
+	auto* Attributes = Character->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+	if (!Attributes) return false;
 	const bool bConvert = Kind == ELxCompanionKind::Summon && !Character->IsSummonedCompanion();
 	const bool bRaise = bConvert && !Attributes->IsCharacterAlive();
 	FLxResourceAttributeData Health;
 	FVector Spot;
 	if (bRaise)
 	{
-		const auto* Set = Attributes->GetRuntimeAttributeSet();
-		if (!Set || !Set->GetResourceAttribute(LxTag_Attribute_Resource_Health, Health) || Health.ValueLimit <= 0.00f
+		if (!Attributes->GetResourceAttribute(LxTag_Attribute_Resource_Health, Health) || Health.ValueLimit <= 0.00f
 			|| !FindReviveSpot(Player, Character, Spot)) return false;
 	}
 	else if (!Attributes->IsCharacterAlive() || Character->GetCurrentHealthRatio() <= 0.00f) return false;
@@ -293,7 +309,7 @@ bool ULxCompanionComponent::Join(ALxAICharacter* Character, ELxCompanionKind Kin
 		Character->bSummonedCompanion = true;
 		// 保留原实例，脱离野外数量统计，后续死亡不能再次结算怪物奖励或复活。
 		Character->SetSpawnPoint(nullptr);
-		if (auto* Casting = Character->GetSkillCastComponent()) Casting->CancelCurrentSkillRelease();
+		if (auto* Casting = Character->FindComponentByClass<ULxCharacterDataTransactionComponent>()) Casting->CancelManagedCast();
 		if (bRaise)
 		{
 			Character->SetActorLocation(Spot, false, nullptr, ETeleportType::TeleportPhysics);
@@ -313,7 +329,7 @@ bool ULxCompanionComponent::Join(ALxAICharacter* Character, ELxCompanionKind Kin
 		SelectedSummon = Character;
 	}
 	Character->OnEndPlay.AddUniqueDynamic(this, &ThisClass::OnMemberEndPlay);
-	Character->GetCharacterAttributeComponent()->OnLifecycleStateChanged.AddUObject(this, &ThisClass::OnMemberLife, Character);
+	Character->FindComponentByClass<ULxCharacterDataTransactionComponent>()->OnLifeEvent.AddUObject(this, &ThisClass::OnMemberLife, Character);
 	Character->RefreshPartyRange();
 	AI->ReloadCharacterBehavior();
 	Character->ForceNetUpdate();
@@ -328,7 +344,7 @@ void ULxCompanionComponent::RemoveMember(ALxAICharacter* Character, bool bEnding
 	Members.RemoveAll([Character](const auto& M) { return M.Character == Character; });
 	if (SelectedSummon == Character) SelectedSummon = nullptr;
 	Character->OnEndPlay.RemoveDynamic(this, &ThisClass::OnMemberEndPlay);
-	Character->GetCharacterAttributeComponent()->OnLifecycleStateChanged.RemoveAll(this);
+	Character->FindComponentByClass<ULxCharacterDataTransactionComponent>()->OnLifeEvent.RemoveAll(this);
 	Character->PartyLeader = nullptr;
 	if (!bEndingPlay && IsValid(Character))
 	{
@@ -373,8 +389,8 @@ void ULxCompanionComponent::ClearParty()
 void ULxCompanionComponent::OnRep_Party()
 {
 	if (GetOwner()->HasAuthority()) GetOwner()->ForceNetUpdate();
-	if (auto* Interaction = CastChecked<ALxPlayerCharacter>(GetOwner())->GetPlayerInteractionComponent())
-		Interaction->RefreshEntranceOptions();
+	if (auto* Interaction = CastChecked<ALxPlayerCharacter>(GetOwner())->FindComponentByClass<ULxCharacterDataTransactionComponent>())
+		Interaction->RefreshInteractionOptions();
 	OnPartyChanged.Broadcast();
 }
 
@@ -383,7 +399,9 @@ int32 ULxCompanionComponent::CommandSummons(ELxSummonOrder Order, ALxAICharacter
 {
 	auto* Player = GetActiveLeader();
 	if (!Player || !Player->HasAuthority() || Order > ELxSummonOrder::Detonate) return 0;
-	const bool bAttack = Order == ELxSummonOrder::Attack || Order == ELxSummonOrder::FightToDeath;
+	// 兼容旧调用传入的瞄准目标；主动攻击由每只召唤物自行索敌。
+	if (Order == ELxSummonOrder::Attack) Target = nullptr;
+	const bool bAttack = Order == ELxSummonOrder::FightToDeath;
 	const bool bBlast = Order == ELxSummonOrder::Detonate;
 	if ((bAttack && !IsValid(Target)) || (Order == ELxSummonOrder::MoveTo && !bHasDestination)
 		|| (Target && ((!bAttack && !bBlast) || bHasDestination))
@@ -395,8 +413,20 @@ int32 ULxCompanionComponent::CommandSummons(ELxSummonOrder Order, ALxAICharacter
 		auto* Ally = Member.Character.Get();
 		if (Member.Kind != ELxCompanionKind::Summon || (Summon && Ally != Summon)
 			|| !IsValid(Ally) || Ally->GetPartyLeader() != Player || HasDriver(Ally)
-			|| !Ally->GetCharacterAttributeComponent()->IsCharacterAlive() || Ally->GetCurrentHealthRatio() <= 0.00f
+			|| !Ally->FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive() || Ally->GetCurrentHealthRatio() <= 0.00f
 			|| (Target && !FLxCompanionCombat::CanAttack(Ally, Target))) continue;
+		switch (Order)
+		{
+		case ELxSummonOrder::Attack: Member.SummonState = ELxSummonState::Attack; break;
+		case ELxSummonOrder::Guard: Member.SummonState = ELxSummonState::Guard; break;
+		case ELxSummonOrder::Follow: Member.SummonState = ELxSummonState::Follow; break;
+		default: break;
+		}
+		if (Member.Order == Order && (Order == ELxSummonOrder::Attack || Order == ELxSummonOrder::Guard))
+		{
+			++Count;
+			continue;
+		}
 		Member.OrderId = ++LastOrderId;
 		Member.Order = Order;
 		Member.Target = Target;
@@ -439,14 +469,18 @@ void ULxCompanionComponent::FinishOrder(ALxAICharacter* Character, uint32 OrderI
 	auto* Member = Members.FindByPredicate([Character](const auto& M) { return M.Character == Character; });
 	if (!Member || Member->Kind != ELxCompanionKind::Summon || Member->OrderId != OrderId) return;
 	const ELxSummonOrder Order = Member->Order;
-	if (Order == ELxSummonOrder::Follow || Order == ELxSummonOrder::Guard || Order == ELxSummonOrder::Stay) return;
+	if (Order == ELxSummonOrder::Follow || Order == ELxSummonOrder::Guard
+		|| Order == ELxSummonOrder::Attack || Order == ELxSummonOrder::Stay) return;
 	if (Order == ELxSummonOrder::Detonate)
-		bSuccess = bSuccess && Character->GetCharacterAttributeComponent()->IsCharacterAlive()
+		bSuccess = bSuccess && Character->FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive()
 			&& Character->GetCurrentHealthRatio() > 0.00f && IsAtDetonationPoint(*Member);
 
 	// 先消费指令，伤害与死亡回调可修改队伍，之后不再持有成员指针。
 	Member->OrderId = ++LastOrderId;
-	Member->Order = bSuccess && Order == ELxSummonOrder::MoveTo ? ELxSummonOrder::Stay : ELxSummonOrder::Follow;
+	if (bSuccess && Order == ELxSummonOrder::MoveTo) Member->Order = ELxSummonOrder::Stay;
+	else if (Member->SummonState == ELxSummonState::Attack) Member->Order = ELxSummonOrder::Attack;
+	else if (Member->SummonState == ELxSummonState::Guard) Member->Order = ELxSummonOrder::Guard;
+	else Member->Order = ELxSummonOrder::Follow;
 	Member->Target = nullptr;
 	Member->bHasTarget = Member->bHasDestination = false;
 	Member->Destination = FVector::ZeroVector;
@@ -456,7 +490,7 @@ void ULxCompanionComponent::FinishOrder(ALxAICharacter* Character, uint32 OrderI
 		if (IsValid(Character))
 		{
 			Character->MulticastCompanionBlast(Character->GetActorLocation(), Character->BlastRadiusMeters);
-			Character->GetCharacterAttributeComponent()->SetCharacterDead();
+			Character->FindComponentByClass<ULxCharacterDataTransactionComponent>()->SetCharacterDead();
 		}
 	}
 	else OnRep_Party();

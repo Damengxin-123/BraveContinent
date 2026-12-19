@@ -1,4 +1,5 @@
 #include "LxWarehouseInteractionComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxSource/World/InteractionObjects/LxHouseFurniture.h"
 #include "LxARPG/LxSource/Player/Controllers/LxPlayerController.h"
 #include "LxARPG/LxSource/Model/Item/Logic/LxSafeItemOperations.h"
@@ -6,7 +7,6 @@
 #include "LxARPG/LxSource/Systems/SaveSystem/LxInteractionSaveHelpers.h"
 
 #include "GameFramework/Actor.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterBackpackComponent.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
 #include "Net/UnrealNetwork.h"
 
@@ -177,7 +177,7 @@ ULxItemSlotData* ULxWarehouseInteractionComponent::GetWarehouseSlotAt(int32 Slot
 	return WarehouseItemSlotList.IsValidIndex(SlotIndex) ? WarehouseItemSlotList[SlotIndex] : nullptr;
 }
 
-bool ULxWarehouseInteractionComponent::MoveBackpackSlotToWarehouse(ULxCharacterBackpackModule* BackpackComponent, int32 BackpackSlotIndex, int32 WarehouseSlotIndex)
+bool ULxWarehouseInteractionComponent::MoveBackpackSlotToWarehouse(ULxCharacterDataTransactionComponent* BackpackComponent, int32 BackpackSlotIndex, int32 WarehouseSlotIndex)
 {
 	if (!GetOwner() || !GetOwner()->HasAuthority() || !BackpackComponent)
 	{
@@ -206,7 +206,7 @@ bool ULxWarehouseInteractionComponent::MoveBackpackSlotToWarehouse(ULxCharacterB
 	return true;
 }
 
-bool ULxWarehouseInteractionComponent::MoveWarehouseSlotToBackpack(ULxCharacterBackpackModule* BackpackComponent, int32 WarehouseSlotIndex, int32 BackpackSlotIndex)
+bool ULxWarehouseInteractionComponent::MoveWarehouseSlotToBackpack(ULxCharacterDataTransactionComponent* BackpackComponent, int32 WarehouseSlotIndex, int32 BackpackSlotIndex)
 {
 	if (!GetOwner() || !GetOwner()->HasAuthority() || !BackpackComponent)
 	{
@@ -375,16 +375,6 @@ void ULxWarehouseInteractionComponent::ApplyReplicatedWarehouseSlots(const TArra
 	RebuildWarehouseItemList();
 	BroadcastWarehouseSlotsChanged();
 	NotifyFeatureDataChanged();
-}
-
-FLxItemQuote ULxWarehouseInteractionComponent::BuildItemQuoteFromSlot(ULxItemSlotData* SlotData) const
-{
-	if (!SlotData || !SlotData->IsValid() || !SlotData->GetItem())
-	{
-		return FLxItemQuote();
-	}
-
-	return FLxItemQuote(SlotData->GetItem()->ItemIDTag(), SlotData->GetItem()->ItemCount());
 }
 
 void ULxWarehouseInteractionComponent::OnRep_WarehouseSlots()

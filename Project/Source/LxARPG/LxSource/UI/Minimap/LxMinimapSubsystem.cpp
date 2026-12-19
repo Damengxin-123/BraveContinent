@@ -2,6 +2,23 @@
 
 #include "LxMinimapMapData.h"
 #include "LxMinimapMarkerComponent.h"
+#include "LxWorldMapWidget.h"
+#include "Engine/World.h"
+
+void ULxMinimapSubsystem::OnWorldBeginPlay(UWorld& InWorld)
+{
+    Super::OnWorldBeginPlay(InWorld);
+    if (InWorld.GetNetMode() == NM_DedicatedServer) return;
+    const FString LevelPath = UWorld::RemovePIEPrefix(InWorld.GetOutermost()->GetName());
+    if (const FSoftObjectPath* Path = LevelMaps.Find(LevelPath))
+        LevelMapData = Cast<ULxMinimapMapData>(Path->TryLoad());
+}
+
+UClass* ULxMinimapSubsystem::LoadWorldMapWidgetClass() const
+{
+    UClass* Class = WorldMapWidgetClass.LoadSynchronous();
+    return Class ? Class : ULxWorldMapWidget::StaticClass();
+}
 
 bool ULxMinimapSubsystem::SetMarker(const FLxMinimapMarker& Marker)
 {
@@ -70,5 +87,6 @@ void ULxMinimapSubsystem::Deinitialize()
     MarkerComponents.Reset();
     RuntimeMarkers.Reset();
     MapData = nullptr;
+    LevelMapData = nullptr;
     Super::Deinitialize();
 }

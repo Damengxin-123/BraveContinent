@@ -53,6 +53,11 @@ FLxCharacterBaseAttributeConfig::FLxCharacterBaseAttributeConfig()
 	InitializeScalarAttribute(Armor, LxTag_Attribute_Combat_Armor, ELxCharacterAttributeBusinessCategory::Combat);
 	InitializeRangeAttribute(AttackPower, LxTag_Attribute_Combat_AttackPower, ELxCharacterAttributeBusinessCategory::Combat);
 	InitializeScalarAttribute(AttackSpeed, LxTag_Attribute_Combat_AttackSpeed, ELxCharacterAttributeBusinessCategory::Combat);
+	InitializeScalarAttribute(CastSpeed, LxTag_Attribute_Combat_CastSpeed, ELxCharacterAttributeBusinessCategory::Combat);
+	AttackSpeed.Value = 1.00f;
+	AttackSpeed.ScalarRule.bRoundValue = false;
+	CastSpeed.Value = 1.00f;
+	CastSpeed.ScalarRule.bRoundValue = false;
 	InitializeScalarAttribute(MovementSpeedBonus, LxTag_Attribute_Action_MovementSpeedBonus, ELxCharacterAttributeBusinessCategory::Action);
 	InitializeScalarAttribute(CarryWeight, LxTag_Attribute_Action_CarryWeight, ELxCharacterAttributeBusinessCategory::Action);
 	InitializeScalarAttribute(BaseMovementSpeed, LxTag_Attribute_Action_BaseMovementSpeed, ELxCharacterAttributeBusinessCategory::Action);

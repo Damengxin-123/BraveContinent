@@ -1,14 +1,14 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxPauseMenuWidget.generated.h"
 
 class ULxSettingsWidget;
 
 /** 游戏内暂停菜单的业务基类，布局和按钮连线由子类蓝图提供。 */
 UCLASS(Abstract, Blueprintable, meta=(DisplayName="暂停菜单界面", Category="界面|暂停菜单"))
-class LXARPG_API ULxPauseMenuWidget : public UUserWidget
+class LXARPG_API ULxPauseMenuWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
 public:
@@ -27,6 +27,11 @@ public:
 	/** 关闭全部暂停面板并恢复游戏。 */
 	UFUNCTION(BlueprintCallable, Category="界面|暂停菜单", meta=(DisplayName="继续游戏"))
 	void ResumeGame();
+	/** 通过当前控制器寻找附近的安全地面。 */
+	UFUNCTION(BlueprintCallable, Category="界面|暂停菜单", meta=(DisplayName="脱离卡死"))
+	void UnstuckCharacter();
+	/** 处理服务器确认，成功后恢复游戏，失败时在当前菜单中显示提示。 */
+	void HandleUnstuckResult(bool bSucceeded);
 	/** 保存成功后才离开当前游戏；失败时显示原因并保持暂停。 */
 	UFUNCTION(BlueprintCallable, Category="界面|暂停菜单", meta=(DisplayName="保存并返回主菜单"))
 	void ReturnToMainMenu();

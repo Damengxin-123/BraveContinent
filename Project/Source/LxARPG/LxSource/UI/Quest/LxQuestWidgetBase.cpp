@@ -1,23 +1,23 @@
 #include "LxQuestWidgetBase.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/Model/Quest/Logic/LxQuestStaticDataModule.h"
 #include "LxARPG/LxSource/Systems/LxGameInstanceSubsystem.h"
 #include "LxARPG/LxSource/Systems/StaticDataSystem/LxGlobalStaticDataManager.h"
 
-void ULxQuestWidgetBase::UpdateUIComponents(ULxCharacterDataTransferComponent* Component)
+void ULxQuestWidgetBase::UpdateUIComponents(ULxCharacterDataTransactionComponent* Component)
 {
 	UnbindQuestEvents();
 	Super::UpdateUIComponents(Component);
 	BindQuestEvents();
-	RefreshQuestDisplay();
+	HandleQuestProgressChanged();
 }
 
 void ULxQuestWidgetBase::NativeConstruct()
 {
 	Super::NativeConstruct();
 	BindQuestEvents();
-	RefreshQuestDisplay();
+	HandleQuestProgressChanged();
 }
 
 void ULxQuestWidgetBase::NativeDestruct()
@@ -28,39 +28,47 @@ void ULxQuestWidgetBase::NativeDestruct()
 
 void ULxQuestWidgetBase::BindQuestEvents()
 {
-	if (m_pCharacterDataTransferComponent)
+	if (CharacterTransaction)
 	{
-		if (!m_pCharacterDataTransferComponent->OnQuestProgressChanged.IsBoundToObject(this))
+		if (!CharacterTransaction->OnQuestProgressChanged.IsBoundToObject(this))
 		{
-			m_pCharacterDataTransferComponent->OnQuestProgressChanged.AddUObject(this, &ULxQuestWidgetBase::HandleQuestProgressChanged);
+			CharacterTransaction->OnQuestProgressChanged.AddUObject(this, &ULxQuestWidgetBase::HandleQuestProgressChanged);
 		}
 	}
 }
 
 void ULxQuestWidgetBase::UnbindQuestEvents()
 {
-	if (m_pCharacterDataTransferComponent)
+	if (CharacterTransaction)
 	{
-		m_pCharacterDataTransferComponent->OnQuestProgressChanged.RemoveAll(this);
+		CharacterTransaction->OnQuestProgressChanged.RemoveAll(this);
 	}
 }
 
 void ULxQuestWidgetBase::HandleQuestProgressChanged()
 {
+	QuestSnapshot = CharacterTransaction ? CharacterTransaction->GetAllQuestRecords()
+		: TArray<FLxQuestRuntimeRecord>();
+	RequestUIRefresh();
+}
+
+void ULxQuestWidgetBase::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
 	RefreshQuestDisplay();
 }
 
 TArray<FLxQuestDetailViewData> ULxQuestWidgetBase::ReadQuestDetails() const
 {
 	TArray<FLxQuestDetailViewData> Result;
-	if (!m_pCharacterDataTransferComponent)
+	if (!CharacterTransaction)
 	{
 		return Result;
 	}
 	ULxGameInstanceSubsystem* Subsystem = ULxGameInstanceSubsystem::GetInstance(GetWorld());
 	ULxGlobalStaticDataManager* Manager = Subsystem ? Subsystem->GetGlobalStaticDataManager() : nullptr;
 	ULxQuestStaticDataModule* QuestData = Manager ? Manager->GetQuestStaticDataModule() : nullptr;
-	for (const FLxQuestRuntimeRecord& Record : m_pCharacterDataTransferComponent->GetAllQuestRecords())
+	for (const FLxQuestRuntimeRecord& Record : QuestSnapshot)
 	{
 		if (Record.State == ELxQuestRuntimeState::NotAccepted)
 		{

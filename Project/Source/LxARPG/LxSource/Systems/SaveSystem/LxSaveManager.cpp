@@ -1,5 +1,5 @@
 #include "LxSaveManager.h"
-#include "LxARPG/LxSource/World/InteractionObjects/LxRestComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "Engine/Level.h"
 #include "GameFramework/Actor.h"
@@ -324,9 +324,11 @@ bool ULxSaveManager::CacheWorldBeforeCleanup(UWorld* World, ULevel* Level)
 bool ULxSaveManager::CacheWorldTime(const FLxWorldTimeSaveData& InTime)
 {
 	if (bReadOnly || HasRestoreFailures() || !bLoaded || !SaveData || !InTime.IsValid()) return false;
-	if (SaveData->WorldTime.TotalGameSeconds != InTime.TotalGameSeconds || SaveData->WorldTime.TimeScale != InTime.TimeScale)
+	if (SaveData->WorldTime.TotalGameSeconds != InTime.TotalGameSeconds || SaveData->WorldTime.TimeScale != InTime.TimeScale
+		|| SaveData->WorldTime.WeatherSeed != InTime.WeatherSeed || SaveData->WorldTime.WeatherStart != InTime.WeatherStart)
 	{
 		SaveData->WorldTime = InTime;
+		LxWeather::Evaluate(InTime.WeatherSeed, InTime.WeatherStart, InTime.TotalGameSeconds, SaveData->WeatherFronts);
 		bDirty = true;
 	}
 	return true;
@@ -339,7 +341,7 @@ bool ULxSaveManager::CachePlayerLocation(APlayerController* Controller)
 	const FGuid Index = Player ? Player->GetSessionCharacterIndex() : FGuid();
 	FLxPlayerLogoutLocation Location;
 	const APawn* Pawn = Controller->GetPawn();
-	const auto* Rest = Pawn->FindComponentByClass<ULxRestComponent>();
+	const auto* Rest = Pawn->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	const FTransform Transform = Rest ? Rest->GetStandingTransformForSave() : Pawn->GetActorTransform();
 	if (!Location.Capture(Transform, LxCharacterPresentation::GetLevelPath(Controller->GetWorld()))
 		|| !SaveData->WorldState.RecordPlayerLocation(Index, bHost, Location)) return false;

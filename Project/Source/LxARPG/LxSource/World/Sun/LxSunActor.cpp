@@ -192,7 +192,7 @@ void ALxSunActor::ApplyTimeOfDay(double InHours)
 	const double Azimuth = SunriseAzimuth + (Hours - 6.0) * 15.0;
 	// 光线从太阳射向地面，因此光源前向量与太阳所在方向相反。
 	SunLight->SetWorldRotation(FRotator(-Elevation, Azimuth + 180.0, 0.0));
-	const float CurveFactor = IntensityCurve ? IntensityCurve->GetFloatValue(static_cast<float>(Hours)) : Daylight;
+	const float CurveFactor = IntensityCurve ? IntensityCurve->GetFloatValue(static_cast<float>(Hours)) : DefaultIntensityFactor(Daylight);
 	const float IntensityFactor = Daylight > KINDA_SMALL_NUMBER && FMath::IsFinite(CurveFactor)
 		? FMath::Clamp(CurveFactor, 0.0f, 1.0f) : 0.0f;
 	SunLight->SetIntensity(FMath::Max(0.0f, NoonIntensity) * IntensityFactor);

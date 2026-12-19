@@ -11,8 +11,6 @@
 #include "LxSkillUnitSpawnSpec.h"
 #include "LxSkillUnitSpec.generated.h"
 
-class AActor;
-
 /** 技能单元创建参数，用于描述本次释放时需要覆盖的运行时参数。 */
 USTRUCT(BlueprintType, DisplayName="技能单元配置")
 struct FLxSkillUnitSpec

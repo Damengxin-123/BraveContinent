@@ -2,6 +2,12 @@
 
 #include "AudioDevice.h"
 #include "Engine/World.h"
+#if WITH_LX_DLSS
+#include "DLSSLibrary.h"
+#include "Engine/Engine.h"
+#include "GameFramework/GameUserSettings.h"
+#include "HAL/IConsoleManager.h"
+#endif
 #include "Sound/SoundClass.h"
 #include "Sound/SoundMix.h"
 #include "UObject/ConstructorHelpers.h"
@@ -36,6 +42,7 @@ void ULxMenuPreferences::Apply(UWorld* World)
 	MusicVolume = ClampVolume(MusicVolume);
 	LookSensitivity = FMath::IsFinite(LookSensitivity) ? FMath::Clamp(LookSensitivity, 0.1f, 3.f) : 1.f;
 	ApplyAudio(World);
+	ApplyDLSS(World);
 }
 
 void ULxMenuPreferences::ApplyAudio(UWorld* World) const
@@ -52,4 +59,48 @@ void ULxMenuPreferences::ApplyAudio(UWorld* World) const
 		Device->SetSoundMixClassOverride(VolumeMix, SkillSoundClass, ClampVolume(SkillVolume), 1.00f, 0.10f, true);
 	if (MusicSoundClass)
 		Device->SetSoundMixClassOverride(VolumeMix, MusicSoundClass, ClampVolume(MusicVolume), 1.00f, 0.10f, true);
+}
+
+bool ULxMenuPreferences::IsDLSSAvailable()
+{
+#if WITH_LX_DLSS
+	return !IsRunningDedicatedServer() && UDLSSLibrary::IsDLSSSupported();
+#else
+	return false;
+#endif
+}
+
+void ULxMenuPreferences::ApplyDLSS(UWorld* World) const
+{
+#if WITH_LX_DLSS
+	if (!World || !World->IsGameWorld() || World->GetNetMode() == NM_DedicatedServer || !IsDLSSAvailable()) return;
+	auto* Percentage = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage"));
+	if (!Percentage) return;
+	static const FName ProfileTag(TEXT("LxDLSS"));
+	const auto Disable = [Percentage]()
+	{
+		UDLSSLibrary::EnableDLSS(false);
+		Percentage->Unset(ECVF_SetByTemp, ProfileTag);
+	};
+	UDLSSMode Mode;
+	switch (DLSSPreset)
+	{
+	case ELxDLSSPreset::Quality: Mode = UDLSSMode::Quality; break;
+	case ELxDLSSPreset::Balanced: Mode = UDLSSMode::Balanced; break;
+	case ELxDLSSPreset::Performance: Mode = UDLSSMode::Performance; break;
+	default: Disable(); return;
+	}
+	const UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr;
+	const FIntPoint Resolution = Settings ? Settings->GetScreenResolution() : FIntPoint::ZeroValue;
+	float Optimal = 0.f, Minimum = 0.f, Maximum = 0.f, Sharpness = 0.f;
+	bool Supported = false, Fixed = false;
+	UDLSSLibrary::GetDLSSModeInformation(Mode, FVector2D(Resolution.X, Resolution.Y), Supported, Optimal, Fixed, Minimum, Maximum, Sharpness);
+	if (!Supported || !FMath::IsFinite(Optimal) || Optimal <= 0.f)
+	{
+		Disable();
+		return;
+	}
+	Percentage->Set(Optimal, ECVF_SetByTemp, ProfileTag);
+	UDLSSLibrary::EnableDLSS(true);
+#endif
 }

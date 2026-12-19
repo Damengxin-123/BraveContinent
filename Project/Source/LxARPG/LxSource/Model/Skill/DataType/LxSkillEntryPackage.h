@@ -17,6 +17,10 @@ struct LXARPG_API FLxSkillEntryPackage
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="技能|词条", DisplayName="词条引用列表")
 	TArray<FLxEntryQuote> EntryQuotes;
 
+	/** 本词条包击中魔力护盾时采用的伤害倍率。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="技能|词条", meta=(DisplayName="护盾伤害倍率", ClampMin="1.00"))
+	float ShieldDamageMultiplier = 1.00f;
+
 	/** 判断词条包是否没有任何可应用词条。 */
 	bool IsEmpty() const
 	{

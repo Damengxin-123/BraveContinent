@@ -8,7 +8,6 @@
 #include "LxItemShowInfoConfigFunctionLibrary.generated.h"
 
 class UDataTable;
-class UTexture2D;
 
 /**
  * Image configure query helpers.

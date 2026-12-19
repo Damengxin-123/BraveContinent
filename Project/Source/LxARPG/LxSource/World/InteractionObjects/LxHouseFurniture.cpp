@@ -1,4 +1,6 @@
 #include "LxHouseFurniture.h"
+#include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxPlayerBuilding.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -11,8 +13,6 @@
 #include "LxSource/Model/Interaction/Logic/LxInteractableComponent.h"
 #include "LxSource/Model/Interaction/Logic/LxWarehouseInteractionComponent.h"
 #include "LxSource/Model/Item/DataType/ItemBase/LxItemBase.h"
-#include "LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
-#include "LxSource/Model/Item/Logic/LxCharacterBackpackComponent.h"
 #include "LxSource/Player/Controllers/LxPlayerController.h"
 #include "LxSource/Systems/LAN/LxLANPlayerComponent.h"
 
@@ -155,6 +155,14 @@ ALxHouseChest* LxHouseFurniture::ChestOf(UObject* Container)
     return Store?Cast<ALxHouseChest>(Store->GetOwner()):nullptr;
 }
 
+APawn* LxHouseFurniture::ResolveStoragePlayer(UObject* Container)
+{
+    auto* Pawn = Container ? Container->GetTypedOuter<APawn>() : nullptr;
+    const auto* Data = Pawn ? Pawn->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+    const auto* Slot = Data ? Data->GetBackpackSlotAt(0) : nullptr;
+    return Slot && Slot->GetOuter() == Container && Data->OwnsBackpackSlot(Slot) ? Pawn : nullptr;
+}
+
 bool LxHouseFurniture::CommitStorage(UObject* Source,UObject* Target)
 {
     auto* Chest=ChestOf(Source);
@@ -162,8 +170,7 @@ bool LxHouseFurniture::CommitStorage(UObject* Source,UObject* Target)
     if(!Chest) return true;
     auto* House=Cast<ALxPlayerBuilding>(Chest->GetOwner());
     if(!IsValid(House)||!Chest->HasAuthority()||Chest->Warehouse()!=Source) return false;
-    auto* Bag=Cast<ULxCharacterBackpackModule>(Target);
-    auto* Pawn=Bag?Cast<APawn>(Bag->GetOwner()):nullptr;
+    auto* Pawn = Source != Target ? ResolveStoragePlayer(Target) : nullptr;
     if(Source!=Target&&(!Pawn||!CanUse(Chest,Pawn))) return false;
     TArray<FLxItemSaveRecord> Snapshot;
     for(auto Slot:Chest->Warehouse()->GetWarehouseItemSlots())

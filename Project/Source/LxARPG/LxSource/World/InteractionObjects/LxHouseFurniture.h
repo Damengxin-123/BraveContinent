@@ -21,6 +21,8 @@ namespace LxHouseFurniture
     bool CanUse(const AActor* Object, const APawn* Player);
     /** 获取容器对应的住宅箱子。 */
     ALxHouseChest* ChestOf(UObject* Container);
+    /** 通过已登记的真实槽位识别交易另一端的背包角色。 */
+    APawn* ResolveStoragePlayer(UObject* Container);
     /** 在通知玩家前保存箱内物品，失败由事务恢复原物品。 */
     bool CommitStorage(UObject* Source, UObject* Target);
     /** 单格拖动复用整堆安全转移，并允许两格整体交换。 */

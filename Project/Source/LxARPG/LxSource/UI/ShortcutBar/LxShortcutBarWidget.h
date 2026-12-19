@@ -6,9 +6,8 @@
 #include "LxARPG/LxSource/Model/Input/DataType/LxInputEnum.h"
 #include "LxShortcutBarWidget.generated.h"
 
-class ULxEquipmentVisualComponent;
+class ULxCharacterDataTransactionComponent;
 class ULxItemGridWidget;
-class ULxSkillCastModule;
 class ULxSkillItem;
 class ULxItemSlotData;
 class ULxItemBase;
@@ -20,12 +19,17 @@ class LXARPG_API ULxShortcutBarWidget : public ULxUIBaseObject
 {
 	GENERATED_BODY()
 
+private:
+	/** 根据当前武器快照更新普通攻击快捷格。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
+
 public:
 	/** 暂停、改键或退出时取消按住动作，保留快捷栏选择但不执行松开释放。 */
 	UFUNCTION(BlueprintCallable, Category="快捷栏", meta=(DisplayName="取消快捷栏使用"))
 	void CancelShortcutUse();
 	/** 控制角色改变时，把已布局的格子重新绑定到新角色快捷槽。 */
-	virtual void UpdateUIComponents(ULxCharacterDataTransferComponent* CharacterDataTransferComponent) override;
+	virtual void UpdateUIComponents(ULxCharacterDataTransactionComponent* InTransaction) override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 	virtual void HandleInputValue(ELxInputActionID InInputActionID, FLxInputValue InValue) override;
@@ -91,7 +95,7 @@ private:
 	FKey GetShortcutUseKey() const;
 
 	/** 提交一次按住普攻，并记录接收输入的角色组件。 */
-	bool StartHeldBasicAttack(ULxEquipmentVisualComponent* Actions, FGameplayTag Skill);
+	bool StartHeldBasicAttack(ULxCharacterDataTransactionComponent* Actions, FGameplayTag Skill);
 	/** 松开或取消时，通知原角色停止续招。 */
 	void StopHeldBasicAttack();
 	void RegisterShortcutInputActions();
@@ -120,9 +124,9 @@ private:
 	bool bUsingSelectedShortcut = false;
 
 	/** 本次按住开始时使用的普攻组件，切换角色或界面销毁时用于结束原输入。 */
-	TWeakObjectPtr<ULxEquipmentVisualComponent> ActiveBasicAttack;
+	TWeakObjectPtr<ULxCharacterDataTransactionComponent> ActiveBasicAttack;
 	/** 本次按住开始时使用的角色施法模块，换角色或销毁界面时仍可结束旧角色输入。 */
 	UPROPERTY(Transient, BlueprintReadOnly, Category="快捷栏|技能使用", DisplayName="当前按住施法模块", meta=(AllowPrivateAccess="true"))
-	TObjectPtr<ULxSkillCastModule> ActiveHeldCastModule = nullptr;
+	TObjectPtr<ULxCharacterDataTransactionComponent> ActiveHeldCastModule = nullptr;
 
 };

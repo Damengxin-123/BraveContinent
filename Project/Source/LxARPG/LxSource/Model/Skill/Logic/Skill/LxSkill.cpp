@@ -1,12 +1,11 @@
 #include "LxSkill.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxSource/Model/Skill/Logic/SkillUnit/LxEnergyBeamUnit.h"
 #include "LxARPG/LxSource/Model/Skill/Logic/SkillUnit/LxElementAbnormalAttachSkillUnitActor.h"
-#include "LxSkillCastComponent.h"
 #include "LxSkillFlowExecution.h"
 
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
-#include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
 #include "LxARPG/LxSource/Model/Skill/Logic/SkillUnit/LxSkillUnitActor.h"
 #include "LxARPG/LxSource/Model/Skill/Logic/SkillUnit/LxSkillUnitGroup.h"
 #include "LxARPG/LxSource/Model/Skill/Logic/SkillUnit/LxContinuousAttachEffectSkillUnitActor.h"
@@ -265,11 +264,10 @@ bool ULxSkill::DispatchFlowEvent(ELxSkillFlowEvent Event, float Power)
 		const auto* Item = Cast<ULxSkillItem>(GetOuter());
 		if (Event == ELxSkillFlowEvent::Direct && Item && Item->GetRuneSkillId().IsValid())
 		{
-			const auto* Caster = Cast<ALxBaseCharacter>(GetSkillCasterActor());
-			auto* Attributes = Caster ? Caster->GetCharacterAttributeComponent() : nullptr;
+			auto* Transaction = ResolveCastTransaction();
 			const float ManaCost = GetManaCostForRelease();
-			if (!Attributes || !FMath::IsFinite(ManaCost) || ManaCost < 0.00f ||
-				(ManaCost > 0.00f && !Attributes->TrySpendSkillMana(ManaCost)))
+			if (!Transaction || !FMath::IsFinite(ManaCost) || ManaCost < 0.00f ||
+				(ManaCost > 0.00f && !Transaction->TrySpendSkillMana(ManaCost)))
 			{
 				Flow->Destroy();
 				return false;
@@ -346,16 +344,16 @@ void ULxSkill::InitializeSkill_Implementation(const FLxSkillCastContext& InCastC
 
 bool ULxSkill::TryStartSkillCharge()
 {
-	ULxSkillCastModule* Module = ResolveSkillCastModule();
+	auto* Module = ResolveCastTransaction();
 	return Module && Module->HandleSkillReleaseInput(this, ELxSkillReleaseInputState::Start,
 		CurrentCastContext);
 }
 
-ULxSkillCastModule* ULxSkill::ResolveSkillCastModule() const
+ULxCharacterDataTransactionComponent* ULxSkill::ResolveCastTransaction() const
 {
-	const ALxBaseCharacter* Character = Cast<ALxBaseCharacter>(CurrentCastContext.CasterActor);
-	if (!Character) Character = GetTypedOuter<ALxBaseCharacter>();
-	return Character ? Character->GetSkillCastComponent() : nullptr;
+	if (auto* Data = Cast<ULxCharacterDataTransactionComponent>(CurrentCastContext.WorldContextObject)) return Data;
+	const auto* Character = CurrentCastContext.CasterActor ? CurrentCastContext.CasterActor.Get() : GetTypedOuter<AActor>();
+	return Character ? Character->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 }
 
 bool ULxSkill::BeginSkillCharge()
@@ -373,13 +371,13 @@ bool ULxSkill::BeginSkillCharge()
 
 bool ULxSkill::TryEndSkillCharge()
 {
-	ULxSkillCastModule* Module = ResolveSkillCastModule();
+	auto* Module = ResolveCastTransaction();
 	return Module && Module->HandleSkillReleaseInput(this, ELxSkillReleaseInputState::End, CurrentCastContext);
 }
 
 bool ULxSkill::TryReleaseSkillDirectly()
 {
-	ULxSkillCastModule* Module = ResolveSkillCastModule();
+	auto* Module = ResolveCastTransaction();
 	return Module && Module->HandleSkillReleaseInput(this, GetDirectReleaseInputState(), CurrentCastContext);
 }
 
@@ -396,7 +394,7 @@ bool ULxSkill::TryCancelSkillRelease()
 
 bool ULxSkill::TryStartSustainedRelease()
 {
-	ULxSkillCastModule* Module = ResolveSkillCastModule();
+	auto* Module = ResolveCastTransaction();
 	return Module && Module->HandleSkillReleaseInput(this, ELxSkillReleaseInputState::Start, CurrentCastContext);
 }
 
@@ -644,7 +642,7 @@ FTransform ULxSkill::GetSkillSpawnTransform() const
 		// 玩家首技能单元在真正创建的瞬间重新检测准星，彻底避免复用上一次释放缓存的位置与方向。
 		if (const ALxPlayerCharacter* PlayerCharacter = Cast<ALxPlayerCharacter>(CurrentCastContext.CasterActor))
 		{
-			if (const ULxPlayerAimModule* AimComponent = PlayerCharacter->GetPlayerAimComponent())
+			if (const ULxCharacterDataTransactionComponent* AimComponent = PlayerCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>())
 			{
 				FLxPlayerAimResult LiveAimResult;
 				if (AimComponent->CalculateAimResult(LiveAimResult))

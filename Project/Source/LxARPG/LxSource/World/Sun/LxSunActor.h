@@ -113,6 +113,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="太阳|曲线", meta=(DisplayName="太阳颜色曲线"))
 	TObjectPtr<UCurveLinearColor> ColorCurve;
 protected:
+	/** 未指定照度曲线时的日照倍率，默认沿用太阳高度，场景子类可补偿低空大气衰减。 */
+	virtual float DefaultIntensityFactor(float Daylight) const { return Daylight; }
 	/** 供太阳子类型同步天空、雾与其它环境表现，沿用同一世界时间。 */
 	virtual void UpdateEnvironment(double Hours, float DaylightFactor) {}
 private:

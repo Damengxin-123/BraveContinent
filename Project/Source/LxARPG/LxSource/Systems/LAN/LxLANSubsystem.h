@@ -9,7 +9,6 @@
 #include "LxLANSubsystem.generated.h"
 
 class ULxLANPanelWidget;
-class ALxPlayerController;
 
 /** 局域网内可直接点击加入的主机摘要，网络地址留在子系统内部。 */
 USTRUCT(BlueprintType, DisplayName="局域网主机")

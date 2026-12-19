@@ -5,11 +5,26 @@
   "FriendlyName": "地形材质",
   "Category": "Landscape",
   "EnabledByDefault": true,
+  "Plugins": [{ "Name": "PCG", "Enabled": true }, { "Name": "PythonScriptPlugin", "Enabled": true, "TargetAllowList": ["Editor"] }],
   "Modules": [
+    { "Name": "MeadowScenes", "Type": "Runtime", "LoadingPhase": "Default" },
+    { "Name": "MeadowGrounding", "Type": "Runtime", "LoadingPhase": "PostEngineInit" },
+    { "Name": "LandscapeGrassAudit", "Type": "Editor", "LoadingPhase": "PostEngineInit" },
+    { "Name": "MeadowPCG", "Type": "Runtime", "LoadingPhase": "Default" },
     {
       "Name": "TerrainSurface",
       "Type": "Runtime",
       "LoadingPhase": "Default"
+    },
+    {
+      "Name": "TerrainGrassCover",
+      "Type": "Runtime",
+      "LoadingPhase": "PostEngineInit"
+    },
+    {
+      "Name": "MeadowSceneryEditor",
+      "Type": "Editor",
+      "LoadingPhase": "PostEngineInit"
     },
     {
       "Name": "TerrainSurfaceEditor",

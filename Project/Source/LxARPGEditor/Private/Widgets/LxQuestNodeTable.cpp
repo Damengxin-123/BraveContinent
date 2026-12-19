@@ -63,14 +63,14 @@ public:
 		if (ColumnName == LxQuestNodeTableColumns::Rewards)
 		{
 			return SNew(SComboButton)
-				.OnGetMenuContent(this, &SLxQuestNodeTableRow::CreateRewardEditor)
+				.OnGetMenuContent(this, &SLxQuestNodeTableRow::CreateGoalAndRewardEditor)
 				.ButtonContent()
 				[
 					SNew(STextBlock)
 					.Text_Lambda([this]()
 					{
 						const FLxQuestNodeDefinition* QuestNode = FindQuestNode();
-						return FText::Format(LOCTEXT("RewardItemCount", "奖励物品（{0}项）"),
+						return FText::Format(LOCTEXT("RewardItemCount", "目标与奖励（{0}项奖励）"),
 							FText::AsNumber(QuestNode ? QuestNode->RewardItemList.Num() : 0));
 					})
 				];
@@ -170,8 +170,8 @@ public:
 	}
 
 private:
-	/** 使用标准数组属性编辑器编辑奖励草稿，确认后通过现有事务写回任务节点。 */
-	TSharedRef<SWidget> CreateRewardEditor()
+	/** 使用标准属性编辑器编辑任务目标与奖励草稿，确认后通过现有事务写回任务节点。 */
+	TSharedRef<SWidget> CreateGoalAndRewardEditor()
 	{
 		const TSharedRef<FStructOnScope> Draft = MakeShared<FStructOnScope>(FLxQuestNodeDefinition::StaticStruct());
 		if (const FLxQuestNodeDefinition* QuestNode = FindQuestNode())
@@ -183,14 +183,15 @@ private:
 		DetailsArgs.bAllowSearch = false;
 		DetailsArgs.bHideSelectionTip = true;
 		FPropertyEditorModule& PropertyEditor = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor");
-		RewardDetailsView = PropertyEditor.CreateStructureDetailView(DetailsArgs, FStructureDetailsViewArgs(), nullptr);
-		RewardDetailsView->GetDetailsView()->SetIsPropertyVisibleDelegate(FIsPropertyVisible::CreateLambda(
+		NodeDetailsView = PropertyEditor.CreateStructureDetailView(DetailsArgs, FStructureDetailsViewArgs(), nullptr);
+		NodeDetailsView->GetDetailsView()->SetIsPropertyVisibleDelegate(FIsPropertyVisible::CreateLambda(
 			[](const FPropertyAndParent& Property)
 			{
 				return Property.Property.GetOwnerStruct() != FLxQuestNodeDefinition::StaticStruct()
+					|| Property.Property.GetMetaData(TEXT("Category")) == TEXT("任务|目标")
 					|| Property.Property.GetFName() == GET_MEMBER_NAME_CHECKED(FLxQuestNodeDefinition, RewardItemList);
 			}));
-		RewardDetailsView->SetStructureData(Draft);
+		NodeDetailsView->SetStructureData(Draft);
 
 		return SNew(SBox)
 			.WidthOverride(500.0f)
@@ -199,21 +200,26 @@ private:
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot().FillHeight(1.0f)
 				[
-					RewardDetailsView->GetWidget().ToSharedRef()
+					NodeDetailsView->GetWidget().ToSharedRef()
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(4.0f)
 				[
 					SNew(SButton)
-					.Text(LOCTEXT("ApplyRewards", "应用奖励配置"))
+					.Text(LOCTEXT("ApplyRewards", "应用目标与奖励"))
 					.OnClicked_Lambda([WeakThis = TWeakPtr<SLxQuestNodeTableRow>(SharedThis(this)), Draft]()
 					{
 						if (const TSharedPtr<SLxQuestNodeTableRow> Row = WeakThis.Pin())
 						{
-							Row->EditQuestNode(LOCTEXT("EditRewards", "修改任务奖励"),
+							Row->EditQuestNode(LOCTEXT("EditRewards", "修改任务目标与奖励"),
 								[&Draft](FLxQuestNodeDefinition& QuestNode)
 								{
-									QuestNode.RewardItemList = reinterpret_cast<const FLxQuestNodeDefinition*>(
-										Draft->GetStructMemory())->RewardItemList;
+									const auto& Edited = *reinterpret_cast<const FLxQuestNodeDefinition*>(Draft->GetStructMemory());
+									QuestNode.Goal = Edited.Goal;
+									QuestNode.GoalCount = Edited.GoalCount;
+									QuestNode.FieldTier = Edited.FieldTier;
+									QuestNode.GoalItems = Edited.GoalItems;
+									QuestNode.GoalMonsters = Edited.GoalMonsters;
+									QuestNode.RewardItemList = Edited.RewardItemList;
 								});
 						}
 						FSlateApplication::Get().DismissAllMenus();
@@ -318,7 +324,7 @@ private:
 	TSharedPtr<FGameplayTag> EditedQuestId;
 
 	/** 当前奖励编辑弹层，持有属性视图及其临时草稿。 */
-	TSharedPtr<IStructureDetailsView> RewardDetailsView;
+	TSharedPtr<IStructureDetailsView> NodeDetailsView;
 };
 
 void SLxQuestNodeTable::Construct(const FArguments& InArgs)
@@ -405,7 +411,7 @@ void SLxQuestNodeTable::Construct(const FArguments& InArgs)
 				.DefaultLabel(LOCTEXT("QuestContentColumn", "任务内容"))
 				.FillWidth(1.5f)
 				+ SHeaderRow::Column(LxQuestNodeTableColumns::Rewards)
-				.DefaultLabel(LOCTEXT("RewardsColumn", "任务奖励"))
+				.DefaultLabel(LOCTEXT("GoalsRewardsColumn", "目标与奖励"))
 				.FillWidth(1.0f)
 			)
 		]

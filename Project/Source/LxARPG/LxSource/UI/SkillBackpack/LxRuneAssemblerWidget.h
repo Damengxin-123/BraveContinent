@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "LxARPG/LxSource/Core/Database/LxUIBaseObject.h"
 #include "LxARPG/LxSource/Model/Skill/DataType/LxRuneSkillTypes.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxRuneAssemblerWidget.generated.h"
 
 class UImage;
@@ -12,12 +13,12 @@ class UEditableTextBox;
 class UHorizontalBox;
 class UTextBlock;
 class UVerticalBox;
-class ULxSkillBackpackModule;
+class ULxCharacterDataTransactionComponent;
 class ULxRuneAssemblerWidget;
 
 /** 可点击和拖放的符文列表项或组装孔位。 */
 UCLASS()
-class ULxRuneSlotWidget : public UUserWidget
+class ULxRuneSlotWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
 public:
@@ -77,9 +78,14 @@ UCLASS(Blueprintable, meta=(DisplayName="符文技能组装界面"))
 class LXARPG_API ULxRuneAssemblerWidget : public ULxUIBaseObject
 {
 	GENERATED_BODY()
+
+private:
+	/** 在可见时显示本次编辑状态和已经掌握的符文。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
 public:
 	/** 打开新建草稿或拷贝已有配方到独立的编辑草稿。 */
-	bool BeginAssembly(ULxSkillBackpackModule* InBackpack, FGuid EditId);
+	bool BeginAssembly(ULxCharacterDataTransactionComponent* InBackpack, FGuid EditId);
 
 	/** 获取当前草稿，供蓝图扩展与界面预览使用。 */
 	UFUNCTION(BlueprintPure, Category="技能|符文组装", DisplayName="获取技能草稿")
@@ -136,6 +142,7 @@ private:
 	void SealSkill();
 
 	/** 更新待提交状态并处理当前草稿的返回结果。 */
+	UFUNCTION()
 	void OnSkillSubmitted(FGuid RequestId, const FText& Error);
 
 	/** 从当前已学技术刷新列表和孔位。 */
@@ -233,7 +240,7 @@ private:
 
 	/** 当前角色生产技能的业务模块。 */
 	UPROPERTY(Transient)
-	TObjectPtr<ULxSkillBackpackModule> Backpack;
+	TObjectPtr<ULxCharacterDataTransactionComponent> Backpack;
 
 	/** 当前未保存的配方。 */
 	FLxRuneSkillRecipe Draft;

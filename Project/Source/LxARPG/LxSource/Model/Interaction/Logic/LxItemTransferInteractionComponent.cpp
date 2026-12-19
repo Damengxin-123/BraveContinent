@@ -1,7 +1,8 @@
 #include "LxItemTransferInteractionComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "GameFramework/Actor.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
+#include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxRuneSkillCompiler.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ConstData/LxItemConstData.h"
 #include "LxARPG/LxSource/Model/PlayerControl/Logic/LxPlayerInteractionModule.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
@@ -9,10 +10,10 @@
 #include "LxInteractableComponent.h"
 #include "LxInteractionNode.h"
 #include "LxARPG/LxSource/Model/Interaction/DataType/LxInteractionTreeAsset.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterBackpackComponent.h"
 #include "LxARPG/LxSource/Model/Item/Logic/LxSafeItemOperations.h"
 #include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
 #include "LxARPG/LxSource/World/InteractionObjects/LxGroundLootActor.h"
+#include "LxARPG/LxSource/World/InteractionObjects/LxRuneResource.h"
 
 ULxItemTransferInteractionComponent::ULxItemTransferInteractionComponent()
 {
@@ -27,10 +28,18 @@ void ULxItemTransferInteractionComponent::ApplyConfig(const FLxItemTransferInter
 	ItemTransferDirection = InConfig.Direction;
 	ExchangeCosts.Reset();
 	ExchangeReward = FLxItemQuote();
+	ExchangeRequiredRune = NAME_None;
+	bApplyCraftRacialDiscount = false;
+	ReputationFaction = ELxReputationFaction::None;
+	ReputationCost = 0;
 	if (InExchangeRecipe && InExchangeRecipe->Reward.ItemIDTag.IsValid())
 	{
 		ExchangeCosts = InExchangeRecipe->Costs;
 		ExchangeReward = InExchangeRecipe->Reward;
+		ExchangeRequiredRune = InExchangeRecipe->RequiredRune;
+		bApplyCraftRacialDiscount = InExchangeRecipe->bApplyCraftRacialDiscount;
+		ReputationFaction = InExchangeRecipe->ReputationFaction;
+		ReputationCost = InExchangeRecipe->ReputationCost;
 	}
 	bOpenFunctionUI = IsRecipe();
 	bGroundPickup = !IsRecipe() && InConfig.bGroundPickup && ItemTransferDirection == ELxItemTransferDirection::AddToPlayer;
@@ -43,6 +52,12 @@ void ULxItemTransferInteractionComponent::GetItemTransferList(TArray<FLxItemQuot
 		const FLxItemQuote& Item = Drop->GetPickupItem();
 		OutItemTransferList.Reset();
 		if (Item.ItemIDTag.IsValid() && Item.ItemCount > 0) OutItemTransferList.Add(Item);
+		return;
+	}
+	if (const ALxRuneVeinPickup* Crystal = Cast<ALxRuneVeinPickup>(GetOwner()))
+	{
+		OutItemTransferList.Reset();
+		if (Crystal->CanPickUp()) OutItemTransferList.Emplace(Crystal->GetPickupReward(), 1);
 		return;
 	}
 	OutItemTransferList = ItemTransferList;
@@ -74,8 +89,8 @@ bool ULxItemTransferInteractionComponent::CheckInteractionRequirement_Implementa
 	}
 
 	const ALxBaseCharacter* OwnerCharacter = Cast<ALxBaseCharacter>(PlayerInteractionComponent->GetOwner());
-	const ULxCharacterDataTransferComponent* DataTransferComponent = OwnerCharacter ? OwnerCharacter->GetCharacterDataTransferComponent() : nullptr;
-	if (DataTransferComponent == nullptr)
+	const ULxCharacterDataTransactionComponent* Transaction = OwnerCharacter ? OwnerCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	if (Transaction == nullptr)
 	{
 		return false;
 	}
@@ -87,8 +102,8 @@ bool ULxItemTransferInteractionComponent::CheckInteractionRequirement_Implementa
 	TArray<FLxItemQuote> Items;
 	GetItemTransferList(Items);
 	return !Items.IsEmpty() && (ItemTransferDirection == ELxItemTransferDirection::AddToPlayer
-		? DataTransferComponent->CanAddItemListToBackpack(Items)
-		: DataTransferComponent->CheckHaveBackpackItemList(Items));
+		? Transaction->CanAddItemList(Items)
+		: Transaction->CheckHaveItemList(Items));
 }
 
 bool ULxItemTransferInteractionComponent::ExecuteInteraction_Implementation(ULxPlayerInteractionModule* PlayerInteractionComponent)
@@ -100,7 +115,7 @@ bool ULxItemTransferInteractionComponent::ExecuteInteraction_Implementation(ULxP
 		return false;
 	}
 
-	const ALxBaseCharacter* OwnerCharacter = Cast<ALxBaseCharacter>(PlayerInteractionComponent->GetOwner());
+	ALxBaseCharacter* OwnerCharacter = Cast<ALxBaseCharacter>(PlayerInteractionComponent->GetOwner());
 	AActor* OwnerActor = GetOwner();
 	if (OwnerActor && !OwnerActor->HasAuthority())
 	{
@@ -114,18 +129,22 @@ bool ULxItemTransferInteractionComponent::ExecuteInteraction_Implementation(ULxP
 		return true;
 	}
 
-	ULxCharacterDataTransferComponent* DataTransferComponent = OwnerCharacter ? OwnerCharacter->GetCharacterDataTransferComponent() : nullptr;
-	if (DataTransferComponent == nullptr)
+	ULxCharacterDataTransactionComponent* Transaction = OwnerCharacter ? OwnerCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	if (Transaction == nullptr)
 	{
 		return false;
 	}
 
 	TGuardValue<bool> Guard(bTransferring, true);
-	ALxGroundLootActor* Drop = Cast<ALxGroundLootActor>(OwnerActor);
-	const bool bTransferSucceeded = Drop ? Drop->TransferToBackpack(*OwnerCharacter)
-		: ItemTransferDirection == ELxItemTransferDirection::AddToPlayer
-			? DataTransferComponent->AddItemListToBackpack(ItemTransferList)
-			: DataTransferComponent->RemoveItemListFromBackpack(ItemTransferList);
+	bool bTransferSucceeded = false;
+	if (auto* Drop = Cast<ALxGroundLootActor>(OwnerActor))
+		bTransferSucceeded = Drop->TransferToBackpack(*OwnerCharacter);
+	else if (auto* Crystal = Cast<ALxRuneVeinPickup>(OwnerActor))
+		bTransferSucceeded = Crystal->CanPickUp() && Crystal->Gather(OwnerCharacter, true, 1);
+	else
+		bTransferSucceeded = ItemTransferDirection == ELxItemTransferDirection::AddToPlayer
+			? Transaction->AddItemList(ItemTransferList)
+			: Transaction->RemoveItemList(ItemTransferList);
 
 	if (bTransferSucceeded)
 	{
@@ -144,11 +163,11 @@ bool ULxItemTransferInteractionComponent::ExecuteInteraction_Implementation(ULxP
 	return bTransferSucceeded;
 }
 
-bool ULxItemTransferInteractionComponent::GetRecipeTotals(int32 Quantity, TArray<FLxItemQuote>& Costs, FLxItemQuote& Reward) const
+bool ULxItemTransferInteractionComponent::GetRecipeTotals(int32 Quantity, TArray<FLxItemQuote>& Costs, FLxItemQuote& Reward, const ALxPlayerCharacter* Crafter) const
 {
 	Costs.Reset();
 	Reward = FLxItemQuote();
-	if (!IsRecipe() || Quantity <= 0 || ExchangeCosts.IsEmpty() || ExchangeReward.ItemCount <= 0
+	if (!IsRecipe() || Quantity <= 0 || (ExchangeCosts.IsEmpty() && ReputationCost <= 0) || ExchangeReward.ItemCount <= 0
 		|| ExchangeReward.ItemCount > MAX_int32 / Quantity) return false;
 
 	TArray<FLxItemQuote> Totals;
@@ -161,6 +180,11 @@ bool ULxItemTransferInteractionComponent::GetRecipeTotals(int32 Quantity, TArray
 		int32& Total = Totals[Index].ItemCount;
 		if (Cost.ItemCount > (MAX_int32 - Total) / Quantity) return false;
 		Total += Cost.ItemCount * Quantity;
+	}
+	if (bApplyCraftRacialDiscount && Crafter && Crafter->GetCharacterRace() == ELxCharacterRaceType::Dwarves)
+	{
+		// 每种材料先按批量合并，再向上取整保留不可拆分的数量。
+		for (FLxItemQuote& Cost : Totals) Cost.ItemCount -= Cost.ItemCount / 10;
 	}
 	Costs = MoveTemp(Totals);
 	Reward = FLxItemQuote(ExchangeReward.ItemIDTag, ExchangeReward.ItemCount * Quantity);
@@ -188,19 +212,29 @@ bool ULxItemTransferInteractionComponent::PrepareRecipe(ULxPlayerInteractionModu
 	TArray<FLxItemQuote>& Costs, FLxItemQuote& Reward, FText& OutReason) const
 {
 	const auto* Character = Player ? Player->GetPlayerCharacter() : nullptr;
-	const auto* Backpack = Character ? Character->GetCharacterBackpackComponent() : nullptr;
-	if (!Backpack || !IsRecipeAvailable(Player))
+	const auto* Transaction = Character ? Character->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	FText ReputationLabel;
+	bool bEnoughReputation = true;
+	GetReputationQuote(Character, Quantity, ReputationLabel, bEnoughReputation);
+	if (!Transaction || !IsRecipeAvailable(Player))
 		OutReason = NSLOCTEXT("ItemExchange", "Unavailable", "当前无法使用此配方");
-	else if (!GetRecipeTotals(Quantity, Costs, Reward))
+	else if (!ExchangeRequiredRune.IsNone() && !LxRuneSkill::IsLearnedRune(ExchangeRequiredRune, Transaction->GetRuneBook().Learned))
+		OutReason = NSLOCTEXT("ItemExchange", "RequiredProductionRune", "请先学会配方要求的生活符文");
+	else if (!GetRecipeTotals(Quantity, Costs, Reward, Character))
 		OutReason = NSLOCTEXT("ItemExchange", "InvalidBatch", "配方或制作数量无效");
 	else if (!LxItemConfig::GetItemData(Reward.ItemIDTag))
 		OutReason = NSLOCTEXT("ItemExchange", "NoItem", "缺少成品配置");
-	else if (!Backpack->CheckHaveItemList(Costs))
+	else if (ReputationCost > 0 && Reward.ItemIDTag.GetTagName() == TEXT("物品.装备.背包扩展")
+		&& (Quantity != 1 || Transaction->HasDimensionalSatchel() || Transaction->CheckHaveItemList({FLxItemQuote(Reward.ItemIDTag, 1)})))
+		OutReason = NSLOCTEXT("ItemExchange", "SatchelAlreadyOwned", "行囊每名角色仅需一件，已持有或装配时无法兑换");
+	else if (!bEnoughReputation)
+		OutReason = NSLOCTEXT("ItemExchange", "NeedsReputation", "声望不足");
+	else if (!Costs.IsEmpty() && !Transaction->CheckHaveItemList(Costs))
 	{
 		OutReason = NSLOCTEXT("ItemExchange", "NeedsMaterials", "材料不足");
 		for (const FLxItemQuote& Cost : Costs)
 		{
-			if (Cost.ItemIDTag == LxTag_Item_Material_Currency_Gold && Cost.ItemCount > Backpack->GetGoldCount())
+			if (Cost.ItemIDTag == LxTag_Item_Material_Currency_Gold && Cost.ItemCount > Transaction->GetGoldCount())
 				OutReason = NSLOCTEXT("ItemExchange", "NeedsGold", "金币不足");
 		}
 	}
@@ -212,13 +246,29 @@ bool ULxItemTransferInteractionComponent::PrepareRecipe(ULxPlayerInteractionModu
 	return false;
 }
 
+bool ULxItemTransferInteractionComponent::GetReputationQuote(const ALxPlayerCharacter* Character, int32 Quantity,
+	FText& OutLabel, bool& bOutEnough) const
+{
+	bOutEnough = true;
+	if (ReputationCost <= 0) return false;
+	const auto* Transaction = Character ? Character->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	const int32 Have = Transaction ? Transaction->GetReputation(ReputationFaction) : 0;
+	const int64 Need = static_cast<int64>(ReputationCost) * Quantity;
+	bOutEnough = Transaction && Quantity > 0 && Need <= Have;
+	OutLabel = FText::Format(NSLOCTEXT("ItemExchange", "ReputationQuote", "{0}声望  {1} / {2}"),
+		StaticEnum<ELxReputationFaction>()->GetDisplayNameTextByValue(static_cast<int64>(ReputationFaction)),
+		FText::AsNumber(Have), FText::AsNumber(FMath::Max<int64>(0, Need)));
+	return true;
+}
+
 bool ULxItemTransferInteractionComponent::CanCraft(ULxPlayerInteractionModule* Player, int32 Quantity, FText& OutReason) const
 {
 	TArray<FLxItemQuote> Costs;
 	FLxItemQuote Reward;
 	if (!PrepareRecipe(Player, Quantity, Costs, Reward, OutReason)) return false;
-	if (LxSafeItemOperations::CanExchangeBackpackItems(const_cast<ULxItemTransferInteractionComponent*>(this),
-		Player->GetPlayerCharacter()->GetCharacterBackpackComponent(), Costs, Reward)) return true;
+	auto* Backpack = Player->GetPlayerCharacter()->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+	if (Costs.IsEmpty() ? Backpack->CanAddItemList({Reward}) : LxSafeItemOperations::CanExchangeBackpackItems(
+		const_cast<ULxItemTransferInteractionComponent*>(this), Backpack, Costs, Reward)) return true;
 	OutReason = NSLOCTEXT("ItemExchange", "CannotFit", "背包无法容纳全部成品");
 	return false;
 }
@@ -242,12 +292,27 @@ bool ULxItemTransferInteractionComponent::ExecuteRecipeCraft(ULxPlayerInteractio
 	FLxItemQuote Reward;
 	if (!PrepareRecipe(Player, Quantity, Costs, Reward, OutMessage)) return false;
 	const FText Name = LxItemConfig::GetItemData(Reward.ItemIDTag)->ItemDisplayName;
-	if (!LxSafeItemOperations::ExchangeBackpackItems(this, Player->GetPlayerCharacter()->GetCharacterBackpackComponent(), Costs, Reward))
+	auto* Character = Player->GetPlayerCharacter();
+	auto* Transaction = Character->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+	const int32 Points = ReputationCost * Quantity;
+	if (Points > 0 && (!Transaction || !Transaction->SpendReputation(ReputationFaction, Points)))
 	{
+		OutMessage = NSLOCTEXT("ItemExchange", "NeedsReputation", "声望不足");
+		return false;
+	}
+	if (!(Costs.IsEmpty() ? LxSafeItemOperations::GrantBackpackItems(this, Transaction, {Reward})
+		: LxSafeItemOperations::ExchangeBackpackItems(this, Transaction, Costs, Reward)))
+	{
+		if (Points > 0) Transaction->RefundReputation(ReputationFaction, Points);
 		OutMessage = NSLOCTEXT("ItemExchange", "CraftFailed", "制作失败，请检查背包空间后重试");
 		return false;
 	}
 	OutMessage = FText::Format(NSLOCTEXT("ItemExchange", "Crafted", "已制作 {0} ×{1}"), Name, FText::AsNumber(Reward.ItemCount));
+	if (Transaction && Points == 0) Transaction->RecordCraftedItem(Reward.ItemIDTag, Reward.ItemCount);
+	// 标注为生产的配方结算制作经验，剧情兑换和典籍奖励不计入。
+	if (bApplyCraftRacialDiscount)
+		if (auto* Data = Player->GetPlayerCharacter()->FindComponentByClass<ULxCharacterDataTransactionComponent>())
+			Data->AddProfessionExperienceByType(ELxProfessionType::Crafting, static_cast<float>(Quantity) * 5.00f);
 	OnItemTransferCompleted.Broadcast();
 	if (ULxInteractableComponent* Provider = GetInteractableComponent()) Provider->NotifyItemTransferCompleted();
 	return true;

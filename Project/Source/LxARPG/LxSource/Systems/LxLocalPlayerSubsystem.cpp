@@ -1,4 +1,5 @@
 #include "LxLocalPlayerSubsystem.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "Blueprint/UserWidget.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
@@ -109,7 +110,7 @@ void ULxLocalPlayerSubsystem::SetControlledCharacter(ALxBaseCharacter* InCharact
 	}
 
 	m_pControlledCharacter = InCharacter;
-	QuestSyncModule.SetSource(InCharacter ? InCharacter->GetCharacterDataTransferComponent() : nullptr);
+	QuestSyncModule.SetSource(InCharacter ? InCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr);
 
 	if (m_pUIManager)
 	{

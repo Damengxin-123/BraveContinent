@@ -7,7 +7,7 @@
 #include "LxARPG/LxSource/UI/ItemOperations/LxItemQuickTransferInterface.h"
 #include "LxBackpackWidget.generated.h"
 
-class ULxCharacterDataTransferComponent;
+class ULxCharacterDataTransactionComponent;
 class ULxItemGridWidget;
 class ULxItemSlotData;
 class UButton;
@@ -16,17 +16,33 @@ class UTextBlock;
 /**
  * 背包界面。
  *
- * UI 不直接订阅背包组件或装备组件，数据获取、筛选和事件刷新都统一经过角色数据中转组件。
+ * UI 不直接订阅背包组件或装备组件，数据获取、筛选和事件刷新都统一经过角色数据事务接口组件。
  */
 UCLASS(Blueprintable, DisplayName="背包界面")
 class LXARPG_API ULxBackpackWidget : public ULxUIBaseObject, public ILxItemQuickTransferInterface
 {
 	GENERATED_BODY()
 
+protected:
+	/** 将最新物品列表交给当前布局，旧背包继续接收原蓝图事件。 */
+	virtual void PresentBackpackItems(const TArray<UObject*>& Items);
+
+	/** 将最新装备列表交给当前布局，旧背包继续接收原蓝图事件。 */
+	virtual void PresentEquipmentSlots(const TArray<UObject*>& Slots);
+
+private:
+	/** 在面板可见时应用背包与装备两个最新快照。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+	/** 背包槽位快照已变化。 */
+	bool bBackpackDisplayPending = false;
+	/** 装备槽位快照已变化。 */
+	bool bEquipmentDisplayPending = false;
+
+
 public:
 	/** 返回当前角色的真实背包上下文。 */
 	virtual bool GetQuickItemContainer_Implementation(FLxItemContainerAddress& OutContainer) const override;
-	/** 通过角色数据中转组件创建来源提取凭据。 */
+	/** 通过角色数据事务接口组件创建来源提取凭据。 */
 	virtual ULxItemTransferTicket* PrepareQuickItemTransfer_Implementation(ULxItemSlotData* SourceSlot, FText& OutReason) override;
 	/** 委托背包模块检查容量，不在 UI 遍历或修改容器。 */
 	virtual bool CanReceiveQuickItemTransfer_Implementation(ULxItemTransferTicket* Ticket, FText& OutReason) const override;
@@ -39,7 +55,7 @@ public:
 	void OnItemOperationCompleted(const FLxItemOperationResult& Result);
 	/** 构建时绑定可选的原生整理及关闭按钮，并刷新概况文本。 */
 	virtual void NativeConstruct() override;
-	virtual void UpdateUIComponents(ULxCharacterDataTransferComponent* CharacterDataTransferComponent) override;
+	virtual void UpdateUIComponents(ULxCharacterDataTransactionComponent* InTransaction) override;
 	virtual void NativeDestruct() override;
 
 	/** 背包物品列表变化时调用，蓝图继承后用传入的数据刷新显示。 */
@@ -54,11 +70,11 @@ public:
 	UFUNCTION(BlueprintImplementableEvent, Category="背包UI|装备栏", DisplayName="请求绑定装备槽位")
 	void OnEquipmentSlotBindingRequested();
 
-	/** 金币及容量变化后通知蓝图，数值始终来自当前角色的数据中转组件。 */
+	/** 金币及容量变化后通知蓝图，数值始终来自当前角色的事务接口组件。 */
 	UFUNCTION(BlueprintImplementableEvent, Category="背包UI|概况", DisplayName="背包概况更新")
 	void OnBackpackSummaryUpdated(int64 InGoldCount, int32 InUsedSlotCount, int32 InTotalSlotCount);
 
-	/** 通过当前角色的数据中转组件刷新只读概况及可选文本控件。 */
+	/** 通过当前角色的事务接口组件刷新只读概况及可选文本控件。 */
 	UFUNCTION(BlueprintCallable, Category="背包UI|概况", DisplayName="刷新背包概况")
 	void RefreshBackpackSummary();
 
@@ -78,7 +94,7 @@ public:
 	UPROPERTY(Transient, BlueprintReadOnly, Category="背包UI|分类", DisplayName="当前物品分类")
 	ELxItemType CurrentItemType = ELxItemType::None;
 
-	/** 请求背包排序。实际操作由数据中转组件转发给背包组件。 */
+	/** 请求背包排序。实际操作由角色数据事务接口组件转发给背包模块。 */
 	UFUNCTION(BlueprintCallable, Category="背包UI|物品", DisplayName="物品排序")
 	void SortingOfItems();
 
@@ -120,14 +136,14 @@ private:
 	UPROPERTY(Transient, BlueprintReadOnly, meta=(BindWidgetOptional, AllowPrivateAccess="true"), Category="背包UI|布局", DisplayName="关闭按钮")
 	TObjectPtr<UButton> CloseButton = nullptr;
 
-	/** 绑定当前角色的数据中转组件并立即拉取一次数据。 */
+	/** 绑定当前角色的事务接口组件并立即拉取一次数据。 */
 	void UpdatedBackpack();
 
-	/** 绑定角色数据中转组件，背包 UI 的数据获取和事件刷新都从这里进入。 */
-	void BindDataTransferComponent(ULxCharacterDataTransferComponent* InDataTransferComponent);
+	/** 绑定角色数据事务接口组件，背包 UI 的数据获取和事件刷新都从这里进入。 */
+	void BindTransaction(ULxCharacterDataTransactionComponent* InTransaction);
 
-	/** 解绑数据中转组件事件，避免 UI 销毁后残留监听。 */
-	void UnbindDataTransferComponent();
+	/** 解绑角色数据事务接口组件事件，避免 UI 销毁后残留监听。 */
+	void UnbindTransaction();
 
 	UFUNCTION()
 	void HandleBackpackItemsChanged(const TArray<ULxItemSlotData*>& BackpackItems);
@@ -135,11 +151,11 @@ private:
 	UFUNCTION()
 	void HandleEquipmentSlotsChanged(const TArray<ULxItemSlotData*>& EquipmentSlots);
 
-	/** 当前 UI 展示用的背包槽位缓存，来源于数据中转组件。 */
+	/** 当前 UI 展示用的背包槽位缓存，来源于角色数据事务接口组件。 */
 	UPROPERTY()
 	TArray<TObjectPtr<ULxItemSlotData>> m_vItemSlotList;
 
-	/** 当前 UI 展示用的装备槽位缓存，来源于数据中转组件。 */
+	/** 当前 UI 展示用的装备槽位缓存，来源于角色数据事务接口组件。 */
 	UPROPERTY()
 	TArray<TObjectPtr<ULxItemSlotData>> m_vEquipmentSlotList;
 

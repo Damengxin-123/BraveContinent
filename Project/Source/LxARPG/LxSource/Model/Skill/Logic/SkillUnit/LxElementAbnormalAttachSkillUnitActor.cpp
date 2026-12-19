@@ -1,17 +1,13 @@
 #include "LxElementAbnormalAttachSkillUnitActor.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxBattleSkillUnits.h"
 
 #include "Engine/World.h"
-#include "LxARPG/LxSource/Model/Effect/Logic/LxCharacterEffectProcessComponent.h"
 #include "LxARPG/LxSource/Model/Skill/Logic/SkillUnitComponent/LxSkillLifeComponent.h"
 #include "NiagaraComponent.h"
 #include "NiagaraSystem.h"
 #include "Net/UnrealNetwork.h"
-#include "LxARPG/LxSource/Model/Buff/Logic/LxCharacterBuffComponent.h"
-#include "LxARPG/LxSource/Model/Effect/Logic/LxCharacterEffectComponent.h"
-#include "LxARPG/LxSource/Model/Effect/Logic/LxCharacterEffectTransferComponent.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ConstData/LxItemConstData.h"
-#include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterStateAttributeObject.h"
-#include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
 #include "LxARPG/LxSource/Model/Tags/LxGameplayTags.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
 
@@ -35,6 +31,12 @@ void ALxElementAbnormalAttachSkillUnitActor::InitializeElementAbnormalParameters
 	AbnormalSpec = InSpec;
 	ApplySkillUnitSpecToComponents();
 	OnRep_AbnormalSpec();
+}
+
+void ALxElementAbnormalAttachSkillUnitActor::DispelIfAffects(AActor* Target, const FGameplayTagContainer& DispelTags)
+{
+	if (HasAuthority() && bOwnsEffects && GetAttachTarget() == Target && AbnormalSpec.StateTags.HasAny(DispelTags))
+		CancelSkillUnit();
 }
 
 void ALxElementAbnormalAttachSkillUnitActor::ActivateSkillUnit_Implementation()
@@ -73,9 +75,8 @@ bool ALxElementAbnormalAttachSkillUnitActor::CanActivateAttachEffect() const
 	ALxBaseCharacter* Character = Cast<ALxBaseCharacter>(GetAttachTarget());
 	if (!IsValid(Character) || Character->GetCurrentState() == ELxCharacterState::Dead
 		|| !AbnormalSpec.IsValid() || !FMath::IsFinite(AttachEffectSpec.Duration)
-		|| !Character->GetCharacterAttributeComponent()->GetStateAttributeObject() || !Character->GetCharacterBuffComponent()) return false;
-	const ULxCharacterEffectComponent* Effects = Character->FindComponentByClass<ULxCharacterEffectComponent>();
-	if (!Effects || !Effects->GetTransferModule()) return false;
+		|| !Character->HasCharacterFeature(ELxCharacterFeature::DataManagement)
+		|| (!AbnormalSpec.Buffs.IsEmpty() && !Character->HasCharacterFeature(ELxCharacterFeature::ItemManagement))) return false;
 	for (const FLxElementAbnormalBuffSpec& Buff : AbnormalSpec.Buffs)
 	{
 		const FLxItemInformationBase* Data = LxItemConfig::GetItemData(Buff.BuffIDTag);
@@ -89,8 +90,9 @@ void ALxElementAbnormalAttachSkillUnitActor::HandleAttachEffectActivated()
 {
 	ALxBaseCharacter* Character = Cast<ALxBaseCharacter>(GetAttachTarget());
 	if (!IsValid(Character)) { CancelSkillUnit(); return; }
-	AppliedStateComponent = Character->GetCharacterAttributeComponent()->GetStateAttributeObject();
-	AppliedBuffModule = Character->GetCharacterBuffComponent();
+	auto* Transaction = Character->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+	if (!Transaction) { CancelSkillUnit(); return; }
+	AppliedTransaction = Transaction;
 	Character->OnCharacterStateChange.AddUObject(this, &ALxElementAbnormalAttachSkillUnitActor::HandleTargetStateChanged);
 	AppliedSource.SourceType = ELxEffectPackageSource::Skill;
 	AppliedSource.SourceActor = GetOwner();
@@ -116,7 +118,7 @@ void ALxElementAbnormalAttachSkillUnitActor::HandleAttachEffectActivated()
 		Grant.bMaintainBySource = true;
 	}
 	bOwnsEffects = true;
-	const bool bReceived = Character->FindComponentByClass<ULxCharacterEffectComponent>()->GetTransferModule()->ReceiveEffectPackage(Package);
+	const bool bReceived = Transaction->ReceiveEffectPackage(Package);
 	// 效果变化回调可能同步取消或销毁本单元，返回后再次收尾以免遗漏后续施加的 Buff。
 	bOwnsEffects = true;
 	if (!bReceived || !IsSkillUnitActive() || IsActorBeingDestroyed())
@@ -131,6 +133,9 @@ void ALxElementAbnormalAttachSkillUnitActor::HandleAttachEffectActivated()
 		NextDamageWorldTime = StartTime + AbnormalSpec.DamageInterval;
 		DamageEndWorldTime = AttachEffectSpec.Duration > 0.f ? StartTime + AttachEffectSpec.Duration : -1.0;
 	}
+	const FGameplayTag Chill = FGameplayTag::RequestGameplayTag(TEXT("角色状态.元素异常状态.寒意"), false);
+	if (Chill.IsValid() && AbnormalSpec.StateTags.HasTagExact(Chill))
+		ULxSkillMovementRestriction::Apply(Character, false, 0.85f, AttachEffectSpec.Duration);
 	TriggerAttachTargetHit();
 }
 
@@ -169,9 +174,8 @@ void ALxElementAbnormalAttachSkillUnitActor::ApplyPeriodicDamage()
 		CancelSkillUnit();
 		return;
 	}
-	const ULxCharacterEffectComponent* TargetEffects = Target->FindComponentByClass<ULxCharacterEffectComponent>();
-	ULxCharacterEffectTransferModule* TargetTransfer = TargetEffects ? TargetEffects->GetTransferModule() : nullptr;
-	if (!TargetTransfer) { CancelSkillUnit(); return; }
+	auto* TargetTransaction = Target->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+	if (!TargetTransaction) { CancelSkillUnit(); return; }
 	FLxEffectPackage Package;
 	Package.SourceContext = AppliedSource;
 	Package.FeedbackFlow = SkillUnitSpec.FeedbackFlow;
@@ -187,7 +191,7 @@ void ALxElementAbnormalAttachSkillUnitActor::ApplyPeriodicDamage()
 	ALxBaseCharacter* Source = Cast<ALxBaseCharacter>(AppliedSource.SourceActor.Get());
 	if (IsValid(Source))
 	{
-		ULxCharacterEffectProcessModule* Process = Source->GetCharacterEffectProcessComponent();
+		ULxCharacterDataTransactionComponent* Process = Source->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 		FLxEffectPackage Outgoing;
 		if (!Process || !Process->BuildOutgoingEffectPackage(Package, Target, Outgoing)) return;
 		Package = MoveTemp(Outgoing);
@@ -200,8 +204,8 @@ void ALxElementAbnormalAttachSkillUnitActor::ApplyPeriodicDamage()
 	Package.ScaleOutgoingDamage(SkillUnitSpec.ReleasePower);
 	// 输出计算回调可能取消单元或销毁目标；到期清理后不能再发送伤害。
 	if (bOwnsEffects && IsSkillUnitActive() && !IsActorBeingDestroyed() && IsValid(Target)
-		&& Target->GetCurrentState() != ELxCharacterState::Dead)
-		TargetTransfer->ReceiveEffectPackage(Package);
+		&& IsValid(TargetTransaction) && Target->GetCurrentState() != ELxCharacterState::Dead)
+		TargetTransaction->ReceiveEffectPackage(Package);
 }
 
 void ALxElementAbnormalAttachSkillUnitActor::HandleAbnormalEnded(ALxAttachEffectSkillUnitActor* Unit, const FLxAttachEffectEndResult& Result)
@@ -223,8 +227,9 @@ void ALxElementAbnormalAttachSkillUnitActor::ReleaseAbnormalEffects()
 		Character->OnCharacterStateChange.RemoveAll(this);
 	if (!HasAuthority() || !bOwnsEffects) return;
 	bOwnsEffects = false;
-	if (ULxCharacterStateAttributeObject* States = AppliedStateComponent.Get()) States->RemoveStateTagsFromSource(AppliedSource.MakeSourceKey());
-	if (ULxCharacterBuffModule* Buffs = AppliedBuffModule.Get()) Buffs->RemoveBuffSourceReferencesBySourceContext(AppliedSource);
+	if (auto* Transaction = AppliedTransaction.Get()) Transaction->RemoveStateTagsFromSource(AppliedSource.MakeSourceKey());
+	// 移除状态可能触发同步销毁，清理 Buff 前重新验证同一个弱引用。
+	if (auto* Transaction = AppliedTransaction.Get()) Transaction->RemoveBuffSourceReferencesBySourceContext(AppliedSource);
 }
 
 void ALxElementAbnormalAttachSkillUnitActor::EndPlay(const EEndPlayReason::Type EndPlayReason)

@@ -1,6 +1,11 @@
 #include "LxInteractionEntranceWidget.h"
 
 #include "Components/ListView.h"
+#include "Components/WidgetComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "Widgets/Text/STextBlock.h"
+#include "LxSource/World/InteractionObjects/LxGardenBed.h"
+#include "LxSource/Model/Interaction/Logic/LxInteractableComponent.h"
 #include "Components/SizeBox.h"
 #include "Engine/GameInstance.h"
 #include "Engine/Texture2D.h"
@@ -46,7 +51,7 @@ void ULxInteractionEntranceWidget::NativeDestruct()
 {
 	if (bIsInteractionInputRegistered)
 	{
-		UnregisterInputActionReceive(InteractionTriggerInputActionID);
+		if (PlayerInteractionComponent && PlayerInteractionComponent->OnConfirmEntrance.IsBoundToObject(this)) PlayerInteractionComponent->OnConfirmEntrance.Unbind();
 		bIsInteractionInputRegistered = false;
 	}
 
@@ -54,8 +59,10 @@ void ULxInteractionEntranceWidget::NativeDestruct()
 	UnbindInputSettings();
 	InvalidateEntranceOptionCallbacks();
 	CachedEntranceOptions.Reset();
+	EntranceSnapshot.Reset();
 	if (EntranceListView) EntranceListView->ClearListItems();
 	CurrentEntranceOptionIndex = INDEX_NONE;
+    if (GardenMarker) { GardenMarker->DestroyComponent(); GardenMarker=nullptr; }
 	Super::NativeDestruct();
 }
 
@@ -136,8 +143,38 @@ void ULxInteractionEntranceWidget::ScrollEntrancePromptTexts(float MouseWheelVal
 	RefreshEntranceOptionSelection();
 }
 
+void ULxInteractionEntranceWidget::RefreshGardenMarker()
+{
+    const auto* Option=ShouldShowEntrance() && EntranceSnapshot.IsValidIndex(CurrentEntranceOptionIndex)
+        ? &EntranceSnapshot[CurrentEntranceOptionIndex] : nullptr;
+    auto* Bed=Option && IsValid(Option->SourceInteractionComponent)
+        ? Cast<ALxGardenBed>(Option->SourceInteractionComponent->GetOwner()) : nullptr;
+    auto* PC=GetOwningPlayer();
+    if(!Bed || !PC || !Bed->IsDirectEntry())
+    {
+        if(GardenMarker) GardenMarker->SetVisibility(false);
+        return;
+    }
+    if(!GardenMarker)
+    {
+        GardenMarker=NewObject<UWidgetComponent>(PC,NAME_None,RF_Transient);
+        GardenMarker->SetWidgetSpace(EWidgetSpace::Screen);
+        GardenMarker->SetOwnerPlayer(PC->GetLocalPlayer());
+        GardenMarker->SetDrawAtDesiredSize(true);
+        GardenMarker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        GardenMarker->SetCanEverAffectNavigation(false);
+        GardenMarker->RegisterComponent();
+    }
+    GardenMarker->SetWorldLocation(Bed->GetActorTransform().TransformPosition(FVector(50,50,65)));
+    GardenMarker->SetSlateWidget(SNew(STextBlock).Visibility(EVisibility::HitTestInvisible)
+        .ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(FLinearColor::Black)
+        .Text(FText::Format(NSLOCTEXT("Garden","PlotAction","[{0}] {1}"),GetInteractionTriggerKeyText(),Option->PromptText)));
+    GardenMarker->SetVisibility(true);
+}
+
 void ULxInteractionEntranceWidget::RefreshEntranceOptionSelection()
 {
+    RefreshGardenMarker();
 	InvalidateEntranceOptionCallbacks();
 	for (int32 OptionIndex = 0; OptionIndex < CachedEntranceOptions.Num(); ++OptionIndex)
 	{
@@ -179,6 +216,8 @@ void ULxInteractionEntranceWidget::UnbindPlayerInteractionComponent()
 		return;
 	}
 
+	if (PlayerInteractionComponent->OnConfirmEntrance.IsBoundToObject(this)) PlayerInteractionComponent->OnConfirmEntrance.Unbind();
+	bIsInteractionInputRegistered = false;
 	PlayerInteractionComponent->OnEntranceOptionsUpdated.RemoveAll(this);
 	PlayerInteractionComponent->OnInteractionOptionActivated.RemoveAll(this);
 	PlayerInteractionComponent->OnInteractionCancelled.RemoveAll(this);
@@ -187,15 +226,18 @@ void ULxInteractionEntranceWidget::UnbindPlayerInteractionComponent()
 void ULxInteractionEntranceWidget::HandleEntranceOptionsUpdated(const TArray<FLxInteractionOption>& Options)
 {
 	InvalidateEntranceOptionCallbacks();
-	CachedEntranceOptions.Reset(Options.Num());
-	CurrentEntranceOptionIndex = Options.IsEmpty() ? INDEX_NONE : 0;
-	for (int32 OptionIndex = 0; OptionIndex < Options.Num(); ++OptionIndex)
-	{
-		const FLxInteractionOption& Option = Options[OptionIndex];
-		CachedEntranceOptions.Add(CreateEntranceOptionViewData(Option.GetDisplayText(), ResolveEntranceOptionIcon(Option), OptionIndex, Option.Emphasis));
-	}
+    // 选择种子会刷新入口文字，相邻农田仍保持当前选中的那一块。
+    const auto* Previous=EntranceSnapshot.IsValidIndex(CurrentEntranceOptionIndex)
+        ? EntranceSnapshot[CurrentEntranceOptionIndex].SourceInteractionComponent.Get() : nullptr;
+    EntranceSnapshot = Options;
+    CurrentEntranceOptionIndex = Options.IsEmpty() ? INDEX_NONE : 0;
+    if(Previous && IsValid(Previous) && Cast<ALxGardenBed>(Previous->GetOwner()))
+    {
+        const int32 Found=Options.IndexOfByPredicate([Previous](const FLxInteractionOption& O){return O.SourceInteractionComponent==Previous;});
+        if(Found!=INDEX_NONE) CurrentEntranceOptionIndex=Found;
+    }
 	UpdateEntranceVisibilityAndInputRegistration();
-	BroadcastEntranceOptionViewDataUpdated();
+	RequestUIRefresh();
 }
 
 ULxOptionViewData* ULxInteractionEntranceWidget::CreateEntranceOptionViewData(const FText& Text, const TSoftObjectPtr<UTexture2D>& Icon,
@@ -284,7 +326,7 @@ void ULxInteractionEntranceWidget::BroadcastEntranceOptionViewDataUpdated()
 bool ULxInteractionEntranceWidget::ShouldShowEntrance() const
 {
 	return PlayerInteractionComponent && PlayerInteractionComponent->CanSelectEntranceOption()
-		&& !CachedEntranceOptions.IsEmpty();
+		&& !EntranceSnapshot.IsEmpty();
 }
 
 void ULxInteractionEntranceWidget::HandleInteractionOptionActivated(
@@ -303,17 +345,31 @@ void ULxInteractionEntranceWidget::HandleInteractionCancelled()
 
 void ULxInteractionEntranceWidget::UpdateEntranceVisibilityAndInputRegistration()
 {
+    RefreshGardenMarker();
 	const bool bShouldShowEntrance = ShouldShowEntrance();
 	SetVisibility(bShouldShowEntrance ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 
 	if (bShouldShowEntrance && !bIsInteractionInputRegistered)
 	{
-		RegisterInputActionReceive(InteractionTriggerInputActionID);
+		if (PlayerInteractionComponent) PlayerInteractionComponent->OnConfirmEntrance.BindUObject(this, &ThisClass::HandleInteractionTriggerKeyPressed);
 		bIsInteractionInputRegistered = true;
 	}
 	else if (!bShouldShowEntrance && bIsInteractionInputRegistered)
 	{
-		UnregisterInputActionReceive(InteractionTriggerInputActionID);
+		if (PlayerInteractionComponent && PlayerInteractionComponent->OnConfirmEntrance.IsBoundToObject(this)) PlayerInteractionComponent->OnConfirmEntrance.Unbind();
 		bIsInteractionInputRegistered = false;
 	}
+}
+
+void ULxInteractionEntranceWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	InvalidateEntranceOptionCallbacks();
+	CachedEntranceOptions.Reset(EntranceSnapshot.Num());
+	for (int32 Index = 0; Index < EntranceSnapshot.Num(); ++Index)
+	{
+		const FLxInteractionOption& Option = EntranceSnapshot[Index];
+		CachedEntranceOptions.Add(CreateEntranceOptionViewData(Option.GetDisplayText(), ResolveEntranceOptionIcon(Option), Index, Option.Emphasis));
+	}
+	BroadcastEntranceOptionViewDataUpdated();
 }

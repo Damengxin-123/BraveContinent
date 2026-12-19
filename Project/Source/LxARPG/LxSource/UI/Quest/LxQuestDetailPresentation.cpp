@@ -1,4 +1,5 @@
 #include "LxQuestDetailWidget.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "Components/Border.h"
 #include "Components/ListView.h"
@@ -6,7 +7,6 @@
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "LxQuestRewardEntryWidget.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 
 namespace LxQuestDetailPresentation
 {
@@ -17,7 +17,7 @@ namespace LxQuestDetailPresentation
 		FGameplayTag SeriesID;
 		/** 上次显示的任务标识。 */
 		FGameplayTag QuestID;
-		/** 上次提供任务数据的角色中转组件，切换角色后重新从顶部阅读。 */
+		/** 上次提供任务数据的角色事务接口组件，切换角色后重新从顶部阅读。 */
 		TWeakObjectPtr<UObject> DataSource;
 		/** 上次是否有有效的任务选择。 */
 		bool bHasSelection = false;
@@ -87,20 +87,20 @@ void ULxQuestDetailWidget::RefreshQuestPresentation()
 	const FText Name = !bHasSelection ? FText::GetEmpty()
 		: Detail.bHasDefinition && !Detail.Definition.DisplayName.IsEmpty() ? Detail.Definition.DisplayName
 		: LxQuestDetailPresentation::FallbackQuestName(Detail.Progress.QuestId);
-	SetText(TEXT("详情任务名称"), bHasSelection && Detail.Definition.Goal != ELxQuestGoal::Dialogue
-		? FText::Format(NSLOCTEXT("LxQuestUI", "NameProgress", "{0}  {1}/{2}"), Name,
-			Detail.Progress.GoalProgress, Detail.Definition.GoalCount) : Name);
-	if (bHasSelection && Detail.Definition.CombatExperience > 0)
-	{
-		SetText(TEXT("任务底部提示"), FText::Format(NSLOCTEXT("LxQuestUI", "RewardExperience", "提交可得 {0} 战斗经验。请留出背包空间。"),
-			Detail.Definition.CombatExperience));
-	}
+	SetText(TEXT("详情任务名称"), Name);
+	if (bHasSelection && !Detail.Definition.RewardItemList.IsEmpty())
+		SetText(TEXT("任务底部提示"), INVTEXT("请留出背包空间。"));
 	SetText(TEXT("详情任务描述"), !bHasSelection ? FText::GetEmpty() : !Detail.bHasDefinition ? Unavailable
 		: !Detail.Definition.DisplayDescription.IsEmpty() ? Detail.Definition.DisplayDescription
 		: NSLOCTEXT("LxQuestUI", "QuestDescriptionEmpty", "此任务没有额外描述。"));
-	SetText(TEXT("详情任务内容"), !bHasSelection ? FText::GetEmpty() : !Detail.bHasDefinition ? Unavailable
+	FText Content = !bHasSelection ? FText::GetEmpty() : !Detail.bHasDefinition ? Unavailable
 		: !Detail.Definition.QuestContent.IsEmpty() ? Detail.Definition.QuestContent
-		: NSLOCTEXT("LxQuestUI", "QuestAdvanceThroughDialogue", "请在对应NPC的对话中推进任务。"));
+		: NSLOCTEXT("LxQuestUI", "QuestAdvanceThroughDialogue", "请在对应NPC的对话中推进任务。");
+	const bool bCounted = bHasSelection && Detail.bHasDefinition && Detail.Definition.Goal != ELxQuestGoal::Dialogue;
+	Show(TEXT("详情目标行"), bCounted);
+	SetText(TEXT("详情目标名称"), bCounted ? Detail.Definition.GetGoalLabel() : FText());
+	SetText(TEXT("详情目标进度"), bCounted ? Detail.Definition.GetGoalCounter(Detail.Progress.GoalProgress) : FText());
+	SetText(TEXT("详情任务内容"), Content);
 
 	FText StateText;
 	FLinearColor StateColor = LxQuestDetailPresentation::Color(TEXT("87775F"));
@@ -130,11 +130,10 @@ void ULxQuestDetailWidget::RefreshQuestPresentation()
 	}
 	SetText(TEXT("详情任务状态"), StateText);
 	if (auto* State = Cast<UTextBlock>(GetWidgetFromName(TEXT("详情任务状态")))) State->SetColorAndOpacity(StateColor);
-	if (auto* Plate = Cast<UBorder>(GetWidgetFromName(TEXT("详情状态底板"))))
-	{
-		Plate->SetBrushColor(StateBackground);
-		Plate->SetVisibility(bHasSelection ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	}
+	if (auto* Outline = Cast<UBorder>(GetWidgetFromName(TEXT("目标状态外框"))))
+		Outline->SetBrushColor(StateColor);
+	if (auto* Fill = Cast<UBorder>(GetWidgetFromName(TEXT("目标状态内芯"))))
+		Fill->SetBrushColor(StateBackground);
 
 	// 奖励只是任务静态引用的展示对象；列表不持有可拖放的物品槽位，也不执行领取。
 	TArray<UObject*> Rewards;
@@ -147,6 +146,13 @@ void ULxQuestDetailWidget::RefreshQuestPresentation()
 			Reward->SetRewardData(Quote.ItemIDTag, Quote.ItemCount);
 			Rewards.Add(Reward);
 		}
+		if (Detail.Definition.CombatExperience > 0)
+		{
+			ULxQuestRewardViewData* Experience = NewObject<ULxQuestRewardViewData>(this);
+			Experience->ItemDisplayName = INVTEXT("战斗经验");
+			Experience->ItemCount = Detail.Definition.CombatExperience;
+			Rewards.Add(Experience);
+		}
 	}
 	if (auto* List = Cast<UListView>(GetWidgetFromName(TEXT("任务奖励列表"))))
 	{
@@ -156,16 +162,16 @@ void ULxQuestDetailWidget::RefreshQuestPresentation()
 	}
 	if (auto* Size = Cast<USizeBox>(GetWidgetFromName(TEXT("任务奖励尺寸"))))
 	{
-		// 固定右栏每行容纳九个共用物品格子，多奖励向上扩展固定底部区域，不增加内部滚动条。
-		constexpr int32 RewardsPerRow = 9;
-		constexpr float RewardRowHeight = 76.f;
+		// 固定右栏每行容纳五个带名称的奖励格子，多行奖励随详情正文一起滚动。
+		constexpr int32 RewardsPerRow = 5;
+		constexpr float RewardRowHeight = 124.f;
 		const int32 Rows = FMath::DivideAndRoundUp(Rewards.Num(), RewardsPerRow);
 		Size->SetHeightOverride(static_cast<float>(Rows) * RewardRowHeight);
 	}
 	SetText(TEXT("任务奖励空提示"), Detail.bHasDefinition
-		? NSLOCTEXT("LxQuestUI", "QuestRewardEmpty", "此任务没有物品奖励") : Unavailable);
+		? NSLOCTEXT("LxQuestUI", "QuestRewardEmpty", "此任务没有奖励") : Unavailable);
 	Show(TEXT("任务奖励空提示"), bHasSelection && Rewards.IsEmpty());
-	// 奖励区域独立固定在右栏底部，同一任务的状态更新仍保留上方正文的阅读位置。
+	// 同一任务更新时保留当前阅读位置，包括正文之后的奖励区域。
 	LxQuestDetailPresentation::RefreshSelectionScroll(Cast<UScrollBox>(GetWidgetFromName(TEXT("任务详情滚动"))),
-		bHasSelection, Detail, m_pCharacterDataTransferComponent.Get());
+		bHasSelection, Detail, CharacterTransaction.Get());
 }

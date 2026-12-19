@@ -1,8 +1,11 @@
 #include "LxQuestDetailWidget.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "LxQuestTreeItemData.h"
 #include "LxQuestTreeEntryWidget.h"
 #include "Components/TreeView.h"
+#include "Components/SizeBox.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
 #include "LxARPG/LxSource/UI/Option/LxOptionViewData.h"
 #include "LxARPG/LxSource/Model/Quest/Logic/LxQuestStaticDataModule.h"
 #include "LxARPG/LxSource/Systems/LxGameInstanceSubsystem.h"
@@ -13,6 +16,23 @@ void ULxQuestDetailWidget::NativeConstruct()
 	SetVisibility(ESlateVisibility::Collapsed);
 	Super::NativeConstruct();
 	RegisterQuestTree(Cast<UTreeView>(GetWidgetFromName(TEXT("任务树列表"))));
+}
+
+void ULxQuestDetailWidget::NativeTick(const FGeometry& Geometry, float DeltaTime)
+{
+	Super::NativeTick(Geometry, DeltaTime);
+	auto* Frame = Cast<USizeBox>(GetRootWidget());
+	if (!Frame || Frame->GetFName() != TEXT("任务自适应外框")) return;
+	const FVector2D Viewport = UWidgetLayoutLibrary::GetViewportSize(this);
+	const float Dpi = UWidgetLayoutLibrary::GetViewportScale(this);
+	if (Viewport.GetMin() <= 0.0 || Dpi <= 0.f) return;
+	const float Scale = FMath::Min(Viewport.X * 0.875 / 1100.0, Viewport.Y * 0.865 / 612.0) / Dpi;
+	const float Width = 1100.f * Scale;
+	if (!FMath::IsNearlyEqual(Frame->GetWidthOverride(), Width, 0.1f))
+	{
+		Frame->SetWidthOverride(Width);
+		Frame->SetHeightOverride(612.f * Scale);
+	}
 }
 
 void ULxQuestDetailWidget::NativeDestruct()
@@ -41,9 +61,9 @@ void ULxQuestDetailWidget::SetVisibility(ESlateVisibility InVisibility)
 	}
 }
 
-void ULxQuestDetailWidget::UpdateUIComponents(ULxCharacterDataTransferComponent* Component)
+void ULxQuestDetailWidget::UpdateUIComponents(ULxCharacterDataTransactionComponent* Component)
 {
-	if (m_pCharacterDataTransferComponent != Component)
+	if (CharacterTransaction != Component)
 	{
 		SelectedIndex = INDEX_NONE;
 		SelectedSeriesId = FGameplayTag();
@@ -146,9 +166,14 @@ FText ULxQuestDetailWidget::GetSelectedSeriesName() const
 
 FText ULxQuestDetailWidget::GetQuestCountText() const
 {
-	int32 Completed = 0;
-	for (const auto& Detail : Details) Completed += Detail.Progress.State == ELxQuestRuntimeState::Completed ? 1 : 0;
-	return FText::Format(NSLOCTEXT("LxQuestTree", "QuestCount", "{0} 项任务 · {1} 项已完成"), FText::AsNumber(Details.Num()), FText::AsNumber(Completed));
+	int32 Active = 0;
+	int32 Ready = 0;
+	for (const auto& Detail : Details)
+	{
+		Active += Detail.Progress.State == ELxQuestRuntimeState::InProgress;
+		Ready += Detail.Progress.State == ELxQuestRuntimeState::ReadyToSubmit;
+	}
+	return FText::Format(INVTEXT("进行中 {0}　可提交 {1}"), Active, Ready);
 }
 
 void ULxQuestDetailWidget::InvalidateOptions()

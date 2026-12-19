@@ -87,4 +87,6 @@ enum class ELxFunctionPageID : uint8
 {
 	EquipmentEnhancement UMETA(DisplayName="装备打造（强化与锻造）"),
 	ItemCrafting UMETA(DisplayName="物品制作"),
+	/** 使用角色现有的技能组装与封装界面。 */
+	RuneAssembly UMETA(DisplayName="符文技能组装"),
 };

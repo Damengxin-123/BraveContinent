@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxARPG/LxSource/Systems/SaveSystem/LxSaveProfiles.h"
 #include "LxCharacterEntryWidget.generated.h"
 
@@ -9,7 +9,7 @@ class ULxCharacterPanelWidget;
 
 /** 角色列表条目的数据与选中反馈；头像和字段位置由子蓝图布局。 */
 UCLASS(Blueprintable, BlueprintType, DisplayName="角色存档条目")
-class LXARPG_API ULxCharacterEntryWidget : public UUserWidget
+class LXARPG_API ULxCharacterEntryWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
 public:

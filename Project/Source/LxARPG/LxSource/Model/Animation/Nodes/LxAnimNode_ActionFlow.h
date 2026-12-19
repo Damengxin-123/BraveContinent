@@ -16,6 +16,18 @@ struct LXARPG_API FLxActionPoseState
 	int32 Priority = 0;
 	/** 动作及本次播放请求的标识，用于检测切换。 */
 	uint32 Key = 0;
+	/** 本次切换的有效混入时长（秒），负值沿用图节点。 */
+	float BlendIn = -1.00f;
+	/** 退出动作的有效时长（秒）。 */
+	float BlendOut = -1.00f;
+	/** 动作集指定的历史层数，零表示使用图节点。 */
+	int32 Depth = 0;
+	/** 本次动作的混合起始骨骼。 */
+	FName BranchBone;
+	/** 叠加资源的坐标空间。 */
+	EAdditiveAnimationType Additive = AAT_None;
+	/** 叠加姿势的实际权重。 */
+	float Weight = 1.00f;
 };
 
 /** 提供标准姿势输出及动作描述的节点基类。 */
@@ -61,8 +73,6 @@ struct LXARPG_API FLxAnimNode_ActionCache : public FLxAnimNode_ActionSource
 	virtual FLxActionPoseState GetActionState() const override;
 	/** 输出当前缓存索引。 */
 	virtual void GatherDebugData(FNodeDebugData& DebugData) override;
-	/** 获取当前真正更新的候选索引，供调试和测试。 */
-	int32 GetActiveIndex() const { return ActiveIndex; }
 private:
 	/** 选择本帧优先级最高的匹配动作。 */
 	int32 SelectAction() const;
@@ -85,6 +95,10 @@ struct FLxActionPoseSnapshot
 	float Age = 0.0f;
 	/** 此过渡只混合动作层骨骼，下半身始终采用当前步态。 */
 	bool bActionBonesOnly = false;
+	/** 快照建立当帧的混合时长（秒），不受后续动作影响。 */
+	float Duration = 0.00f;
+	/** 保留本次动作切换使用的骨骼范围。 */
+	TArray<float> Mask;
 	/** 保存求值结果，不保存栈分配器引用。 */
 	void Store(const FPoseContext& Pose);
 	/** 恢复至当前求值上下文。 */
@@ -115,13 +129,17 @@ struct LXARPG_API FLxAnimNode_ActionStack : public FAnimNode_Base
 	virtual void Evaluate_AnyThread(FPoseContext& Output) override;
 	/** 显示过渡栈深度。 */
 	virtual void GatherDebugData(FNodeDebugData& DebugData) override;
-	/** 获取当前过渡层数，供调试和测试。 */
-	int32 GetBlendDepth() const { return Stack.Num(); }
 	/** 丢弃被全身动作遮住的旧姿势，保留基础动画播放器的进度。 */
 	void ResetTransitionHistory();
+	/** 由原生动画实例组装输入，规避无蓝图时的反射查找。 */
+	void BindNative(FLxAnimNode_ActionSource& Input) { NativeSource = &Input; Source.SetLinkNode(&Input); }
 private:
 	/** 提供动作标识的上游节点。 */
 	FLxAnimNode_ActionSource* ActionSource = nullptr;
+#if WITH_DEV_AUTOMATION_TESTS
+	/** 仅允许播放回归用例核对实际节点状态。 */
+	friend class FLxMotionPlaybackTest;
+#endif
 	/** 从旧到新排列的过渡层。 */
 	TArray<FLxActionPoseSnapshot> Stack;
 	/** 上一帧未过渡的输入姿势。 */
@@ -138,6 +156,16 @@ private:
 	bool bLastFullBody = false;
 	/** 过渡跨越全身动作时也要混合腿部姿势。 */
 	bool bPendingFullBodyTransition = false;
+	/** 原生图的输入，与节点本身同寿命。 */
+	FLxAnimNode_ActionSource* NativeSource = nullptr;
+	/** 上一动作的退出时长（秒）。 */
+	float LastOut = -1.00f;
+	/** 上一个动作的过渡层数上限。 */
+	int32 LastDepth = 0;
+	/** 待应用过渡的时长（秒）。 */
+	float PendingDuration = 0.00f;
+	/** 待应用过渡的层数上限。 */
+	int32 PendingDepth = 4;
 };
 
 /** 接收基础和技能动作缓存，按动作选项选择分层混合或全身覆盖。 */
@@ -169,6 +197,8 @@ struct LXARPG_API FLxAnimNode_ActionLayer : public FLxAnimNode_ActionSource
 	virtual FLxActionPoseState GetActionState() const override;
 	/** 提供与分层节点配置一致的紧凑骨骼遮罩。 */
 	virtual TConstArrayView<float> GetActionBoneWeights() const override { return ActionBoneWeights; }
+	/** 使用两个固定的原生播放器组装无蓝图的分层输入。 */
+	void BindNative(FLxAnimNode_ActionSource& Base, FLxAnimNode_ActionSource& Action);
 	/** 显示当前是否为全身覆盖。 */
 	virtual void GatherDebugData(FNodeDebugData& DebugData) override;
 private:
@@ -183,4 +213,14 @@ private:
 	FLxAnimNode_ActionSource* ActionSource = nullptr;
 	/** 当前更新选择全身动作直通。 */
 	bool bFullBody = false;
+	/** 原生图无需遍历蓝图属性来寻找输入。 */
+	FLxAnimNode_ActionSource* NativeAction = nullptr;
+	/** 仅当分支或骨骼级别改变时重建权重。 */
+	void RefreshMask(const FBoneContainer& Bones, FName Bone);
+	/** 当前覆盖的分层起始骨骼。 */
+	FName ActiveBranch;
+	/** 本帧的叠加模式。 */
+	EAdditiveAnimationType Additive = AAT_None;
+	/** 本帧的叠加权重。 */
+	float AdditiveWeight = 1.00f;
 };

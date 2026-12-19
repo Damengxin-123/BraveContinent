@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxAttributeUIData.h"
 #include "LxAttributeRowWidget.generated.h"
 
@@ -10,7 +10,7 @@ class UTextBlock;
 
 /** 属性行与能力值格共用的数据逻辑，具体布局由各自的子类蓝图提供。 */
 UCLASS(BlueprintType, Blueprintable, meta=(DisplayName="角色属性条目控件"))
-class LXARPG_API ULxAttributeRowWidget : public UUserWidget
+class LXARPG_API ULxAttributeRowWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
 public:

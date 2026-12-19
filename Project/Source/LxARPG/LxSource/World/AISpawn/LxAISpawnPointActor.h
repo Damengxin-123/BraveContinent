@@ -7,12 +7,13 @@
 #include "LxAISpawnPointActor.generated.h"
 
 class ALxAICharacter;
+class ALxAIController;
+enum class ELxHeat : uint8;
 class UArrowComponent;
 class USceneComponent;
 class USphereComponent;
 class UTextRenderComponent;
 class ULxAISpawnPointSaveComponent;
-class ULxAISpawnQueueSubsystem;
 struct FLxAISpawnPointSaveRecord;
 
 /** 按列表顺序参与概率判定的一种怪物，首领使用独立角色类。 */
@@ -57,6 +58,12 @@ public:
 	/** 获取用于存档精确查询的刷怪点标签。 */
 	UFUNCTION(BlueprintPure, Category="刷怪点", meta=(DisplayName="获取刷怪点ID"))
 	FGameplayTag GetSpawnPointId() const { return SpawnPointId; }
+	/** 查询当前共享决策周期，零代表没有活跃任务或已休眠。 */
+	UFUNCTION(BlueprintPure, Category="刷怪点|时间调度", meta=(DisplayName="获取决策周期（秒）"))
+	double GetDecisionPeriod() const { return DecisionPeriod; }
+	/** 查看当前由本点统一分发决策的控制器数量。 */
+	UFUNCTION(BlueprintPure, Category="刷怪点|时间调度", meta=(DisplayName="获取决策成员数量"))
+	int32 GetDecisionMemberCount() const { return DecisionMembers.Num(); }
 	/** 读取此营地赋予普通怪和首领的专属职业。 */
 	FGameplayTag GetFieldProfession() const;
 	/** 获取用于巡逻和逃跑的中心位置。 */
@@ -89,6 +96,15 @@ public:
 	/** 作为场景标记点使用，刷怪时机交给同关卡的场景怪物管理器。 */
 	UPROPERTY(EditInstanceOnly, Category="刷怪点|标识", meta=(DisplayName="由场景怪物管理器管理"))
 	bool bManagedBySceneSpawner = false;
+	/** 留空沿用普通刷怪。填写后，仅在附近有玩家正在执行指定任务时生成。 */
+	UPROPERTY(EditInstanceOnly, Category="刷怪点|任务", meta=(DisplayName="激活任务系列", Categories="任务"))
+	FGameplayTag ActivationQuestSeriesId;
+	/** 只接受指定波次或讨伐目标处于进行中的玩家。 */
+	UPROPERTY(EditInstanceOnly, Category="刷怪点|任务", meta=(DisplayName="激活任务", Categories="任务"))
+	FGameplayTag ActivationQuestId;
+	/** 只在夜间生成新怪，已入场的怪物与已保存怪群不受影响。 */
+	UPROPERTY(EditInstanceOnly, Category="刷怪点|任务", meta=(DisplayName="仅夜间生成"))
+	bool bOnlySpawnAtNight = false;
 	/** 每轮数量检查希望补足的活怪数量。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="刷怪点|数量", meta=(DisplayName="基准数量", ClampMin="0", ClampMax="4096"))
 	int32 BaseMonsterCount = 5;
@@ -133,7 +149,27 @@ public:
 	TObjectPtr<ULxAISpawnPointSaveComponent> SaveComponent;
 
 private:
-	friend class ULxAISpawnQueueSubsystem;
+	friend class ALxAIController;
+	/** 仅管理已接管、未暂停且仍属于本营地的控制器。 */
+	TSet<TWeakObjectPtr<ALxAIController>> DecisionMembers;
+	/** 所有活跃成员共享的决策调度句柄。 */
+	uint64 DecisionJob = 0;
+	/** 当前热点网格登记句柄。 */
+	uint64 HeatWatch = 0;
+	/** 区域距离决定的空闲周期，零表示休眠，单位秒。 */
+	double IdlePeriod = 0.10;
+	/** 同营地有战斗成员时，空闲成员仍按独立的距离周期执行。 */
+	double NextIdleDecision = 0.00;
+	/** 实际使用的周期；战斗、受击、返程时保留高频。 */
+	double DecisionPeriod = 0.00;
+	/** 控制器接管或退出时维护营地登记。 */
+	void TrackDecision(ALxAIController* Controller, bool bActive);
+	/** 热点改变时重新计算本组周期。 */
+	void OnHeatChanged(ELxHeat Heat);
+	/** 调整周期时保留同一个句柄，不创建重复循环。 */
+	void SetDecisionPeriod(double Seconds);
+	/** 逐个分发决策；空闲任务进入跨帧队列。 */
+	void DispatchDecisions();
 
 	/** 刷新编辑态与运行态标记设置。 */
 	void RefreshMarker();
@@ -147,6 +183,8 @@ private:
 	bool IsBossPreviewWithoutSave() const;
 	/** 检查当前是否处于允许普通补怪的游戏阶段。 */
 	bool CanSpawnNewMonsters() const;
+	/** 核对附近真实玩家的任务进度，避免其他波次提前刷新。 */
+	bool HasActiveSpawnQuest() const;
 	/** 创建单只角色，在构造脚本和 AI 启动前注入刷怪点，并可返回具体失败原因。 */
 	ALxAICharacter* SpawnMonster(TSubclassOf<ALxAICharacter> CharacterClass, FString* OutFailure = nullptr, bool* bOutWaitingForNavigation = nullptr);
 	/** 在持有更新保护期间恢复一只存档怪物，失败时保留待恢复数量。 */
@@ -184,7 +222,7 @@ private:
 	/** 权威世界时间中的重生截止时刻，负值表示没有等待。 */
 	double BossDueAt = -1.00;
 	/** 数量检查定时器句柄。 */
-	FTimerHandle PopulationTimer;
+	uint64 PopulationTimer = 0;
 	/** 场景怪物管理器当前是否允许这个标记生成怪物。 */
 	bool bSceneSpawnAllowed = false;
 	/** 受场景管理时，下一次允许数量检查的世界时间。 */

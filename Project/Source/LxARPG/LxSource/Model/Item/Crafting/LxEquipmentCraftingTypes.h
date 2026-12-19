@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "LxARPG/LxSource/Model/Item/DataType/ShowInfoConfig/LxItemRarityType.h"
 #include "LxEquipmentCraftingTypes.generated.h"
 
 /** 物品制造中的装备打造子功能。 */
@@ -10,7 +11,9 @@ enum class ELxEquipmentCraftOperation : uint8
     Enhance UMETA(DisplayName="强化装备"),
     AdjustEntries UMETA(DisplayName="调整词条"),
     AddEntry UMETA(DisplayName="增加词条"),
-    RemoveEntry UMETA(DisplayName="移除词条")
+    RemoveEntry UMETA(DisplayName="移除词条"),
+    SocketGem UMETA(DisplayName="镶嵌宝石"),
+    RemoveGem UMETA(DisplayName="卸除宝石")
 };
 
 /** NPC提供的装备打造服务倍率。 */
@@ -24,6 +27,10 @@ struct LXARPG_API FLxEquipmentCraftService
     /** 所有打造操作的金币倍率，结算向上取整；0表示免费。 */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="交互|装备打造", DisplayName="金币消耗倍率", meta=(ClampMin="0.0", Delta="0.01"))
     float GoldMultiplier = 1.f;
+
+    /** 珠宝工坊复用装备选择和结算窗口，提供镶嵌和卸除。 */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="交互|装备打造", DisplayName="宝石镶嵌服务")
+    bool bGemSocketing = false;
 };
 
 /** 服务端与界面共用的操作报价。 */
@@ -65,6 +72,18 @@ struct LXARPG_API FLxEquipmentCraftResult
     /** 强化度本次变化，负值表示失败扣减。 */
     UPROPERTY(BlueprintReadOnly, Category="装备打造", DisplayName="强化度变化")
     float EnhancementDelta = 0.f;
+    /** 本次权威结算中的词条是否增长。 */
+    UPROPERTY(BlueprintReadOnly, Category="装备打造", DisplayName="词条增长")
+    bool bEntryImproved = false;
+    /** 操作前品质。 */
+    UPROPERTY(BlueprintReadOnly, Category="装备打造", DisplayName="原稀有度")
+    ELxItemRarityType PreviousRarity = ELxItemRarityType::None;
+    /** 操作后品质。 */
+    UPROPERTY(BlueprintReadOnly, Category="装备打造", DisplayName="新稀有度")
+    ELxItemRarityType NewRarity = ELxItemRarityType::None;
+    /** 升阶装备的显示名称。 */
+    UPROPERTY(BlueprintReadOnly, Category="装备打造", DisplayName="装备名称")
+    FText EquipmentName;
     /** 实际发生变化的普通词条数量。 */
     UPROPERTY(BlueprintReadOnly, Category="装备打造", DisplayName="变化词条数")
     int32 ChangedEntries = 0;

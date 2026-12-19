@@ -1,4 +1,5 @@
 #include "LxCharacterPresentation.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
@@ -8,8 +9,6 @@
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
 #include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
 #include "Materials/MaterialInterface.h"
-#include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
-#include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterLifecycleAttributeObject.h"
 #include "Materials/MaterialInstance.h"
 #include "Misc/PackageName.h"
 
@@ -41,8 +40,8 @@ void LxCharacterPresentation::Capture(const ACharacter* Character, FLxCharacterS
 		Record.PreviewMesh = Mesh->GetSkeletalMeshAsset();
 		Record.PreviewMeshTransform = Mesh->GetRelativeTransform();
 		if (const auto* Base = Cast<ALxBaseCharacter>(Character))
-			if (const auto* Attributes = Base->GetCharacterAttributeComponent())
-				if (const auto* Life = Attributes->GetLifecycleAttributeObject())
+			if (const auto* Attributes = Base->FindComponentByClass<ULxCharacterDataTransactionComponent>())
+				if (const auto* Life = Attributes)
 					Record.PreviewMeshTransform = Life->GetPresentationTransform(Record.PreviewMeshTransform);
 		Record.PreviewMaterials.Reset();
 		for (UMaterialInterface* Material : Mesh->GetMaterials())

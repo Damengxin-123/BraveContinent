@@ -72,6 +72,49 @@ bool ULxQuestSeriesAssetFactory::ConfigureSeries(ULxQuestSeriesAsset* Series, UD
 	return Series->GetQuestLinks().Num() == Links.Num();
 }
 
+bool ULxQuestSeriesAssetFactory::AppendSequentialQuests(ULxQuestSeriesAsset* Series, FGameplayTag PreviousId,
+	const TArray<FLxQuestNodeDefinition>& Quests)
+{
+	auto* Graph = Series ? Cast<ULxQuestSeriesEdGraph>(Series->GetEditorGraph()) : nullptr;
+	const auto* Previous = Series ? Series->FindQuestNode(PreviousId) : nullptr;
+	if (!Graph || (PreviousId.IsValid() && !Previous) || Quests.IsEmpty()) return false;
+	TSet<FGameplayTag> NewIds;
+	for (const FLxQuestNodeDefinition& Def : Quests)
+	{
+		if (!Series->IsQuestIdInSeries(Def.QuestId) || Series->ContainsQuestNode(Def.QuestId)
+			|| NewIds.Contains(Def.QuestId) || Def.GoalCount < 1 || Def.DisplayName.IsEmpty()) return false;
+		NewIds.Add(Def.QuestId);
+	}
+	ULxQuestSeriesEdGraphNode* Parent = nullptr;
+	int32 NewRootY = 0;
+	for (UEdGraphNode* Visual : Graph->Nodes)
+	{
+		NewRootY = FMath::Max(NewRootY, Visual->NodePosY + 160);
+		auto* Node = Cast<ULxQuestSeriesEdGraphNode>(Visual);
+		if (Node && Previous && Node->GetQuestEditorNodeId() == Previous->EditorNodeId) Parent = Node;
+	}
+	if (Previous && (!Parent || !Parent->FindPin(TEXT("后续")))) return false;
+	Series->Modify();
+	Graph->Modify();
+	const int32 Start = Series->GetQuestNodes().Num();
+	Series->EditQuestNodes().Append(Quests);
+	Series->RepairEditorData();
+	for (int32 Index = Start; Index < Series->GetQuestNodes().Num(); ++Index)
+	{
+		if (Parent) Parent->Modify();
+		FGraphNodeCreator<ULxQuestSeriesEdGraphNode> Creator(*Graph);
+		auto* Node = Creator.CreateNode();
+		Node->SetQuestEditorNodeId(Series->GetQuestNodes()[Index].EditorNodeId);
+		Node->NodePosX = Parent ? Parent->NodePosX + 350 : 0;
+		Node->NodePosY = Parent ? Parent->NodePosY : NewRootY;
+		Creator.Finalize();
+		if (Parent) Parent->FindPin(TEXT("后续"))->MakeLinkTo(Node->FindPin(TEXT("前置")));
+		Parent = Node;
+	}
+	Graph->SynchronizeLinksToAsset();
+	return true;
+}
+
 bool ULxQuestSeriesAssetFactory::AppendCommissions(ULxInteractionTreeAsset* Tree, ULxQuestSeriesAsset* Series,
 	const TArray<FGameplayTag>& QuestIds, const TArray<FText>& Replies, const TArray<FGameplayTag>& Professions)
 {

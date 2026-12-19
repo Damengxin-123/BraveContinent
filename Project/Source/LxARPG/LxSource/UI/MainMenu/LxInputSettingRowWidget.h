@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxARPG/LxSource/Model/Input/DataType/LxInputEnum.h"
 #include "LxInputSettingRowWidget.generated.h"
 
@@ -9,7 +9,7 @@ class ULxSettingsWidget;
 
 /** 输入设置单行的业务基类；中文蓝图子类提供操作名、预设按键和改键按钮布局。 */
 UCLASS(Abstract, Blueprintable, meta=(DisplayName="输入按键设置行", Category="界面|设置|输入"))
-class LXARPG_API ULxInputSettingRowWidget : public UUserWidget
+class LXARPG_API ULxInputSettingRowWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
 

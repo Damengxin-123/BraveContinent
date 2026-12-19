@@ -1,10 +1,10 @@
 #include "LxLocalQuestSyncModule.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 
-void FLxLocalQuestSyncModule::SetSource(ULxCharacterDataTransferComponent* NewSource)
+void FLxLocalQuestSyncModule::SetSource(ULxCharacterDataTransactionComponent* NewSource)
 {
-	if (ULxCharacterDataTransferComponent* OldSource = Source.Get())
+	if (ULxCharacterDataTransactionComponent* OldSource = Source.Get())
 	{
 		OldSource->OnQuestProgressChanged.RemoveAll(this);
 	}
@@ -20,7 +20,7 @@ void FLxLocalQuestSyncModule::SetSource(ULxCharacterDataTransferComponent* NewSo
 void FLxLocalQuestSyncModule::Refresh()
 {
 	States.Reset();
-	if (const ULxCharacterDataTransferComponent* Data = Source.Get())
+	if (const ULxCharacterDataTransactionComponent* Data = Source.Get())
 	{
 		for (const FLxQuestRuntimeRecord& Record : Data->GetAllQuestRecords())
 		{
@@ -32,7 +32,7 @@ void FLxLocalQuestSyncModule::Refresh()
 
 ELxQuestHint FLxLocalQuestSyncModule::GetHint(FGameplayTag SeriesId, FGameplayTag QuestId) const
 {
-	const ULxCharacterDataTransferComponent* Data = Source.Get();
+	const ULxCharacterDataTransactionComponent* Data = Source.Get();
 	if (!Data) return ELxQuestHint::None;
 
 	const auto* Series = States.Find(SeriesId);

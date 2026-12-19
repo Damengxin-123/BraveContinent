@@ -1,4 +1,6 @@
 #include "LxTreasureChestInteractionComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxARPG/LxSource/World/Spawn/LxActorSpawnQueueSubsystem.h"
 #include "LxSource/World/InteractionObjects/LxBreakableComponent.h"
 #include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxRuneEconomy.h"
 #include "LxARPG/LxSource/Systems/SaveSystem/LxInteractionSaveData.h"
@@ -10,7 +12,6 @@
 #include "LxInteractionNode.h"
 #include "Misc/SecureHash.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ItemBase/LxItemBase.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterBackpackComponent.h"
 #include "LxARPG/LxSource/Model/Item/Logic/LxSafeItemOperations.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
@@ -18,13 +19,13 @@
 #include "LxARPG/LxSource/Player/Controllers/LxPlayerController.h"
 #include "LxARPG/LxSource/Model/PlayerControl/Logic/LxPlayerInteractionModule.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ConstData/LxItemConstData.h"
-#include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
 #include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterBaseAttributeSet.h"
 #include "LxARPG/LxSource/Model/Tags/LxAttributeEntryTags.h"
 #include "LxARPG/LxSource/Systems/MainMenu/LxAccountSyncSubsystem.h"
 #include "LxARPG/LxSource/World/InteractionObjects/LxChestInteractionActor.h"
 #include "LxARPG/LxSource/World/InteractionObjects/LxGroundLootActor.h"
 #include "Engine/World.h"
+#include "GameFramework/GameStateBase.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 #include "Sound/SoundBase.h"
@@ -256,7 +257,7 @@ bool ULxTreasureChestInteractionComponent::OpenForPlayer(ULxPlayerInteractionMod
 	if (NeedsUnlock())
 	{
 		const ALxPlayerCharacter* Character = Player->GetPlayerCharacter();
-		ULxCharacterBackpackModule* Backpack = Character ? Character->GetCharacterBackpackComponent() : nullptr;
+		ULxCharacterDataTransactionComponent* Backpack = Character ? Character->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 		if (!bUseKey || !Backpack || !Backpack->RemoveItemList({FLxItemQuote(RequiredKey, 1)})) return false;
 	}
 	SearchingPlayer = Player;
@@ -269,6 +270,8 @@ bool ULxTreasureChestInteractionComponent::OpenForPlayer(ULxPlayerInteractionMod
 void ULxTreasureChestInteractionComponent::CloseForPlayer(ULxPlayerInteractionModule* Player)
 {
 	if (!Player || !GetOwner() || !GetOwner()->HasAuthority() || SearchingPlayer != Player) return;
+	ReplicatedSearch.SearchDuration = 0.f;
+	GetOwner()->ForceNetUpdate();
 	SearchingPlayer.Reset();
 	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(SearchTimer);
 	if (GetInteractionState() == ELxInteractionDataState::Interacting)
@@ -286,20 +289,40 @@ void ULxTreasureChestInteractionComponent::BreakChest()
 void ULxTreasureChestInteractionComponent::SpawnBrokenLoot(bool bPlaySound)
 {
 	AActor* Owner = GetOwner();
-	if (!Owner || !Owner->HasAuthority() || !bChestBroken || !BrokenLootActors.IsEmpty()) return;
+	auto* Queue = GetWorld() ? GetWorld()->GetSubsystem<ULxActorSpawnQueueSubsystem>() : nullptr;
+	if (!Queue || !Owner || !Owner->HasAuthority() || !bChestBroken || QueuedBrokenLootCount > 0 || !BrokenLootActors.IsEmpty())
+		return;
 	int32 DropIndex = 0;
 	const int32 DropCount = TreasureChestItemSlotList.Num() - GetTakenItemEntryCount();
 	for (ULxItemSlotData* Slot : TreasureChestItemSlotList)
 	{
 		if (!Slot || !Slot->IsValid()) continue;
-		ALxGroundLootActor* Drop = ALxGroundLootActor::SpawnDrop(*Owner, BuildItemQuoteFromSlot(Slot),
-			DropIndex++, DropCount, bPlaySound && BrokenLootActors.IsEmpty(), Slot);
-		if (Drop) BrokenLootActors.Add(Drop);
+		if (Queue->Enqueue([Weak = TWeakObjectPtr<ULxTreasureChestInteractionComponent>(this),
+			WeakSlot = TWeakObjectPtr<ULxItemSlotData>(Slot), Revision = BrokenLootRevision,
+			Index = DropIndex++, DropCount, bPlaySound](UWorld&)
+		{
+			auto* Chest = Weak.Get();
+			if (!Chest || Chest->BrokenLootRevision != Revision) return;
+			--Chest->QueuedBrokenLootCount;
+			AActor* Source = Chest->GetOwner();
+			ULxItemSlotData* CurrentSlot = WeakSlot.Get();
+			if (!IsValid(Source) || Source->IsActorBeingDestroyed() || !CurrentSlot || !CurrentSlot->IsValid()) return;
+			if (ALxGroundLootActor* Drop = ALxGroundLootActor::SpawnDrop(*Source, Chest->BuildItemQuoteFromSlot(CurrentSlot),
+				Index, DropCount, bPlaySound && Chest->BrokenLootActors.IsEmpty(), CurrentSlot, bPlaySound))
+			{
+				Chest->BrokenLootActors.Add(Drop);
+			}
+		}))
+		{
+			++QueuedBrokenLootCount;
+		}
 	}
 }
 
 void ULxTreasureChestInteractionComponent::DestroyBrokenLoot()
 {
+	++BrokenLootRevision;
+	QueuedBrokenLootCount = 0;
 	for (const TWeakObjectPtr<ALxGroundLootActor>& Drop : BrokenLootActors)
 	{
 		if (Drop.IsValid()) Drop->Destroy();
@@ -312,11 +335,24 @@ void ULxTreasureChestInteractionComponent::ScheduleSearch()
 	UWorld* World = GetWorld();
 	if (!World || !bTreasureChestInitialized || !SearchingPlayer.IsValid() || GetInteractionState() != ELxInteractionDataState::Interacting
 		|| World->GetTimerManager().IsTimerActive(SearchTimer)) return;
-	constexpr float SearchSeconds[] = {0.40f, 0.65f, 0.95f, 1.35f, 1.85f, 2.50f};
-	const bool bHasMoreSlots = TreasureChestItemSlotList.IsValidIndex(RevealedSlotCount);
-	ULxItemBase* Item = bHasMoreSlots ? TreasureChestItemSlotList[RevealedSlotCount]->GetItem() : nullptr;
+	constexpr float SearchSeconds[] = {0.40f, 0.65f, 0.95f, 1.35f, 1.85f, 3.00f};
+	if (!TreasureChestItemSlotList.IsValidIndex(RevealedSlotCount)) return;
+	ULxItemBase* Item = TreasureChestItemSlotList[RevealedSlotCount]->GetItem();
 	const float Delay = Item ? SearchSeconds[GetRarityIndex(Item->ItemRarity())] : 0.50f;
 	World->GetTimerManager().SetTimer(SearchTimer, this, &ThisClass::RevealNextSlot, Delay, false);
+	ReplicatedSearch.SearchStartTime = World->GetTimeSeconds();
+	ReplicatedSearch.SearchDuration = Delay;
+	GetOwner()->ForceNetUpdate();
+}
+
+float ULxTreasureChestInteractionComponent::GetSearchProgress() const
+{
+	const UWorld* World = GetWorld();
+	if (!World || ReplicatedSearch.SearchDuration <= 0.f || !HasPendingSearch()
+		|| GetInteractionState() != ELxInteractionDataState::Interacting) return -1.f;
+	const AGameStateBase* State = World->GetGameState();
+	const double Now = State ? State->GetServerWorldTimeSeconds() : World->GetTimeSeconds();
+	return FMath::Clamp((Now - ReplicatedSearch.SearchStartTime) / ReplicatedSearch.SearchDuration, 0., 1.);
 }
 
 void ULxTreasureChestInteractionComponent::RevealNextSlot()
@@ -371,10 +407,9 @@ void ULxTreasureChestInteractionComponent::InitializeTreasureChestSlots(bool bFr
 	if (bTreasureChestInitialized) return;
 	if (ChestRarity == ELxItemRarityType::None) { ApplyChestLoot(TreasureChestItemList, bFromBreak); return; }
 	float Luck = 0.00f;
-	const auto* Attributes = Player ? Player->GetCharacterAttributeComponent() : nullptr;
-	const auto* Set = Attributes ? Attributes->GetRuntimeAttributeSet() : nullptr;
+	const auto* Transaction = Player ? Player->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 	FLxScalarAttributeData LuckAttribute;
-	if (Set && Set->GetScalarAttribute(LxTag_Attribute_Loot_Luck, LuckAttribute) && FMath::IsFinite(LuckAttribute.Value))
+	if (Transaction && Transaction->GetScalarAttribute(LxTag_Attribute_Loot_Luck, LuckAttribute) && FMath::IsFinite(LuckAttribute.Value))
 		Luck = FMath::Clamp(LuckAttribute.Value, 0.00f, 100.00f);
 	const int32 Count = FMath::RandRange(MinLootSlots, MaxLootSlots);
 	const bool bCanFindKeys = !RequiredKey.IsValid();
@@ -535,7 +570,7 @@ ULxItemSlotData* ULxTreasureChestInteractionComponent::GetTreasureChestSlotAt(in
 		? TreasureChestItemSlotList[SlotIndex] : nullptr;
 }
 
-bool ULxTreasureChestInteractionComponent::MoveTreasureChestSlotToBackpack(ULxCharacterBackpackModule* BackpackComponent, int32 TreasureChestSlotIndex, int32 BackpackSlotIndex)
+bool ULxTreasureChestInteractionComponent::MoveTreasureChestSlotToBackpack(ULxCharacterDataTransactionComponent* BackpackComponent, int32 TreasureChestSlotIndex, int32 BackpackSlotIndex)
 {
 	if (LxSafeItemOperations::IsContainerBusy(this) || LxSafeItemOperations::IsContainerBusy(BackpackComponent)) return false;
 	if (AActor* OwnerActor = GetOwner(); OwnerActor && !OwnerActor->HasAuthority())
@@ -621,6 +656,12 @@ void ULxTreasureChestInteractionComponent::SyncReplicatedTreasureChestSlots()
 
 	// 完整采集成功后再替换网络快照，避免失败时向客户端发送部分容器。
 	FLxChestSearchSnapshot Snapshot;
+	if (ReplicatedSearch.RevealedSlots == RevealedSlotCount && SearchingPlayer.IsValid()
+		&& GetWorld()->GetTimerManager().TimerExists(SearchTimer))
+	{
+		Snapshot.SearchStartTime = ReplicatedSearch.SearchStartTime;
+		Snapshot.SearchDuration = ReplicatedSearch.SearchDuration;
+	}
 	Snapshot.bGenerated = bTreasureChestInitialized;
 	Snapshot.RevealedSlots = RevealedSlotCount;
 	Snapshot.Slots.SetNum(TreasureChestItemSlotList.Num());

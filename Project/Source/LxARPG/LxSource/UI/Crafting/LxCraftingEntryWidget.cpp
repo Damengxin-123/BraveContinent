@@ -1,21 +1,26 @@
 #include "LxCraftingEntryWidget.h"
 
 #include "Components/Border.h"
+#include "Components/Button.h"
 #include "Components/TextBlock.h"
 #include "LxEquipmentCraftingWidget.h"
 #include "LxARPG/LxSource/Model/Item/Crafting/LxItemManufacturingComponent.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Equipment/LxEquipment.h"
 
-void ULxCraftingEntryViewData::TriggerSelection()
+bool ULxCraftingEntryViewData::TriggerSelection()
 {
     ULxEquipmentCraftingWidget* Window = OwnerWindow.Get();
-    ULxItemManufacturingComponent* Manufacturing = Window ? Window->GetManufacturingComponent() : nullptr;
+    ULxManagedManufacturingModule* Manufacturing = Window ? Window->GetManufacturingComponent() : nullptr;
     ULxEquipment* Equipment = Manufacturing ? Manufacturing->GetSelectedEquipment() : nullptr;
-    if (!Equipment || Equipment->GetInstanceID() != EquipmentID) return;
+    if (!Equipment || Equipment->GetInstanceID() != EquipmentID || Manufacturing->IsRequestPending()) return false;
     const TArray<FLxEquipmentEntry> Entries = Equipment->GetNormalEntries();
     if (Entries.Num() == NormalCount && Entries.IsValidIndex(NormalIndex)
         && Entries[NormalIndex].EntryID == EntryID && Entries[NormalIndex].Proportion == Proportion)
+    {
         Window->SelectNormalEntry(NormalIndex);
+        return true;
+    }
+    return false;
 }
 
 void ULxCraftingEntryWidget::NativeOnListItemObjectSet(UObject* ListItemObject)
@@ -27,6 +32,8 @@ void ULxCraftingEntryWidget::NativeOnListItemObjectSet(UObject* ListItemObject)
 void ULxCraftingEntryWidget::NativeConstruct()
 {
     Super::NativeConstruct();
+    if (auto* Button = Cast<UButton>(GetWidgetFromName(TEXT("调整")))) Button->OnClicked.AddUniqueDynamic(this, &ThisClass::AdjustRow);
+    if (auto* Button = Cast<UButton>(GetWidgetFromName(TEXT("移除")))) Button->OnClicked.AddUniqueDynamic(this, &ThisClass::RemoveRow);
     RefreshEntryPresentation();
 }
 
@@ -35,6 +42,18 @@ void ULxCraftingEntryWidget::NativeOnEntryReleased()
     EntryData = nullptr;
     RefreshEntryPresentation();
     IUserObjectListEntry::NativeOnEntryReleased();
+}
+
+void ULxCraftingEntryWidget::AdjustRow()
+{
+    auto* Module = EntryData && EntryData->OwnerWindow.IsValid() ? EntryData->OwnerWindow->GetManufacturingComponent() : nullptr;
+    if (Module && EntryData->TriggerSelection()) Module->RequestCraft(ELxEquipmentCraftOperation::AdjustEntries);
+}
+
+void ULxCraftingEntryWidget::RemoveRow()
+{
+    auto* Module = EntryData && EntryData->OwnerWindow.IsValid() ? EntryData->OwnerWindow->GetManufacturingComponent() : nullptr;
+    if (Module && EntryData->TriggerSelection()) Module->RequestCraft(ELxEquipmentCraftOperation::RemoveEntry);
 }
 
 void ULxCraftingEntryWidget::TriggerEntrySelection()

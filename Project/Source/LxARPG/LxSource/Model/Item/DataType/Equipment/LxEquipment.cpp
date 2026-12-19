@@ -1,4 +1,7 @@
 #include "LxEquipment.h"
+#include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
+#include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
+#include "LxARPG/LxSource/Player/Controllers/LxPlayerController.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ConstData/LxItemConstData.h"
 #include "LxARPG/LxSource/Model/Entry/DataType/LxEntryTableConfig.h"
 
@@ -13,7 +16,9 @@ ULxEquipment::~ULxEquipment()
 
 ELxItemUseState ULxEquipment::ItemUse()
 {
-	return ELxItemUseState::InstallEquipment;
+	const FGameplayTag Item = ItemIDTag();
+	if (Item.GetTagName() != TEXT("物品.装备.背包扩展")) return ELxItemUseState::InstallEquipment;
+	return UseFromOwnedBackpack();
 }
 
 FLxString ULxEquipment::ItemCountText()
@@ -131,8 +136,46 @@ FLxEquipmentSaveRecord ULxEquipment::CaptureEquipmentState() const
     FLxEquipmentSaveRecord State;
     State.EquipmentID = m_fEquipmentInformation.ItemIDTag;
     State.Enhancement = GetEnhancement();
+    State.SocketGem = SocketGem;
     if (!HasFixedEntries()) State.NormalEntries = GetNormalEntries();
     return State;
+}
+
+TArray<FGameplayTag> ULxEquipment::GetSupportedGems()
+{
+    return {
+        FGameplayTag::RequestGameplayTag(TEXT("物品.材料.粗糙红宝石"), false),
+        FGameplayTag::RequestGameplayTag(TEXT("物品.材料.精细切割红宝石"), false),
+        FGameplayTag::RequestGameplayTag(TEXT("物品.材料.蓝纹玛瑙"), false),
+        FGameplayTag::RequestGameplayTag(TEXT("物品.材料.矿石.星辉水晶"), false)
+    };
+}
+
+bool ULxEquipment::CanSocketGem(FGameplayTag Gem) const
+{
+    if (!Gem.IsValid()) return true;
+    const FName Name = Gem.GetTagName();
+    const FGameplayTag Staff = FGameplayTag::RequestGameplayTag(TEXT("物品.装备.武器.法杖"), false);
+    const bool bStaff = m_fEquipmentInformation.ItemIDTag.MatchesTag(Staff);
+    const bool bJewelry = m_fEquipmentInformation.EquipmentType == ELxEquipmentType::Jewelry;
+    if (Name == TEXT("物品.材料.粗糙红宝石"))
+        return m_fEquipmentInformation.ItemIDTag.GetTagName() == TEXT("物品.装备.武器.法杖.单手法杖.村里最好的法杖")
+            || m_fEquipmentInformation.ItemIDTag.GetTagName() == TEXT("物品.装备.副手.水晶球.村里最好的水晶球");
+    if (Name == TEXT("物品.材料.矿石.星辉水晶")) return bStaff;
+    return (bStaff || bJewelry) && (Name == TEXT("物品.材料.精细切割红宝石") || Name == TEXT("物品.材料.蓝纹玛瑙"));
+}
+
+FText ULxEquipment::GetSocketGemName(FGameplayTag Gem)
+{
+    const auto* Info = Gem.IsValid() ? LxItemConfig::GetItemData(Gem) : nullptr;
+    return Info ? Info->ItemDisplayName : NSLOCTEXT("GemSocket", "Empty", "空槽");
+}
+
+bool ULxEquipment::SetSocketGem(FGameplayTag Gem)
+{
+    if (!CanSocketGem(Gem)) return false;
+    SocketGem = Gem;
+    return true;
 }
 
 bool ULxEquipment::RebuildEquipment(float Enhancement, const TArray<FLxEquipmentEntry>& Entries)
@@ -180,7 +223,7 @@ bool ULxEquipment::RebuildEquipment(float Enhancement, const TArray<FLxEquipment
 bool ULxEquipment::RestoreEquipmentState(const FLxEquipmentSaveRecord& State, const FGuid& InInstanceID)
 {
     if (State.EquipmentID != m_fEquipmentInformation.ItemIDTag || !InInstanceID.IsValid()
-        || (HasFixedEntries() && !State.NormalEntries.IsEmpty())) return false;
+        || (HasFixedEntries() && !State.NormalEntries.IsEmpty()) || !CanSocketGem(State.SocketGem)) return false;
     TArray<FLxEquipmentEntry> Entries = State.NormalEntries;
     if (HasFixedEntries())
     {
@@ -198,6 +241,7 @@ bool ULxEquipment::RestoreEquipmentState(const FLxEquipmentSaveRecord& State, co
     }
     if (!RebuildEquipment(State.Enhancement, Entries)) return false;
     InstanceID = InInstanceID;
+    SocketGem = State.SocketGem;
     return true;
 }
 

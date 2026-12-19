@@ -1,5 +1,6 @@
 #pragma once
 #include "Materials/MaterialInstanceConstant.h"
+#include "TerrainLayerSettings.h"
 #include "TerrainSurfaceMaterial.generated.h"
 
 class ULandscapeGrassType;
@@ -121,6 +122,21 @@ class TERRAINSURFACE_API UTerrainSurfaceMaterial : public UMaterialInstanceConst
     GENERATED_BODY()
 public:
 #if WITH_EDITORONLY_DATA
+    /** 新建资产采用三组配置，旧资产保留已保存的生成规则。 */
+    UPROPERTY()
+    bool bGroupedLayers = false;
+    /** 按高度区间匹配的地形层。 */
+    UPROPERTY(EditAnywhere, Category="高度自动匹配", meta=(DisplayName="高度层", TitleProperty="Name"))
+    TArray<FTerrainHeightLayer> HeightLayers;
+    /** 优先覆盖高度层的坡面。 */
+    UPROPERTY(EditAnywhere, Category="坡度自动匹配", meta=(DisplayName="坡度层", TitleProperty="Name"))
+    TArray<FTerrainSlopeLayer> SlopeLayers;
+    /** 列表后项优先的独立手刷层。 */
+    UPROPERTY(EditAnywhere, Category="普通层", meta=(DisplayName="手刷图层（后项优先）", TitleProperty="Name"))
+    TArray<FTerrainLayerSettings> PaintLayers;
+    /** 未有自动匹配或绘制权重时使用的唯一图层。 */
+    UPROPERTY(EditAnywhere, Category="普通层", meta=(DisplayName="基础层", GetOptions="GetBaseLayerOptions"))
+    FName BasePaintLayer;
     /** 绑定原自动地形材质的参数集，启用手刷权重混合及同源规则。 */
     UPROPERTY(EditAnywhere, Category="地形配置", meta=(DisplayName="自动地表参数集"))
     TObjectPtr<UMaterialParameterCollection> ReferenceParameters;
@@ -136,5 +152,14 @@ public:
     /** 当前母材质对应的结构签名，用于复用编译结果。 */
     UPROPERTY()
     FString GraphKey;
+#endif
+#if WITH_EDITOR
+    /** 生成基础层下拉菜单，仅包含启用的普通层。 */
+    UFUNCTION()
+    TArray<FString> GetBaseLayerOptions() const;
+    /** 返回三组配置的冲突和缺失信息，各问题单独成行。 */
+    FString CheckLayerSettings() const;
+    /** 将规则检查接入编辑器的资产验证。 */
+    virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
 #endif
 };

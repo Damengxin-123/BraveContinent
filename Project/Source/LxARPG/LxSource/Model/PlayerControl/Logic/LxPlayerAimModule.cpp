@@ -1,15 +1,13 @@
 #include "LxPlayerAimModule.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxSource/Model/Item/DataType/Skill/LxSkillItem.h"
 #include "LxSource/Model/Skill/DataType/LxSkillFlowAsset.h"
 #include "LxSource/Player/Characters/LxAICharacter.h"
-#include "LxARPG/LxSource/Model/Item/EquipmentVisual/LxEquipmentVisualComponent.h"
 
 #include "Camera/CameraComponent.h"
-#include "LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
-#include "LxARPG/LxSource/Model/BehaviorControl/LxCharacterBehaviorControlComponent.h"
 #include "LxARPG/LxSource/Model/Tags/LxGameplayTags.h"
 #include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
 
@@ -69,7 +67,7 @@ void ULxPlayerAimModule::HandleInputValue(ELxInputActionID InInputActionID, FLxI
 {
 	if (InInputActionID != AimInputActionID) return;
 
-	auto* Equipment = OwnerPlayerCharacter ? OwnerPlayerCharacter->FindComponentByClass<ULxEquipmentVisualComponent>() : nullptr;
+	auto* Equipment = OwnerPlayerCharacter ? OwnerPlayerCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 	if (!InValue.m_blValue)
 	{
 		SetAiming(false);
@@ -91,13 +89,9 @@ void ULxPlayerAimModule::HandleInputValue(ELxInputActionID InInputActionID, FLxI
 bool ULxPlayerAimModule::CanEnterAiming() const
 {
 	const auto* Character = OwnerPlayerCharacter.Get();
-	if (!Character || !Character->IsLocallyControlled() || !Cast<APlayerController>(Character->GetController())
-		|| !Character->GetCharacterAttributeComponent()->IsCharacterAlive())
-	{
-		return false;
-	}
-	const auto* Equipment = Character->FindComponentByClass<ULxEquipmentVisualComponent>();
-	return !Equipment || Equipment->HasBow() || !Equipment->HasShield();
+	if (!Character || !Character->IsLocallyControlled() || !Cast<APlayerController>(Character->GetController())) return false;
+	const auto* Data = Character->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+	return Data && Data->IsCharacterAlive() && !Data->IsResting() && (Data->HasBow() || !Data->HasShield());
 }
 
 void ULxPlayerAimModule::SetAiming(bool bNewAiming)
@@ -116,8 +110,8 @@ void ULxPlayerAimModule::SetAiming(bool bNewAiming)
 
 	if (OwnerPlayerCharacter)
 	{
-		if (ULxCharacterBehaviorControlComponent* BehaviorControlComponent =
-			OwnerPlayerCharacter->GetCharacterBehaviorControlComponent())
+		if (ULxCharacterDataTransactionComponent* BehaviorControlComponent =
+			OwnerPlayerCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>())
 		{
 			if (bIsAiming)
 			{
@@ -136,6 +130,9 @@ void ULxPlayerAimModule::SetAiming(bool bNewAiming)
 	}
 
 	OnAimingStateChanged.Broadcast(bIsAiming);
+	if (OwnerPlayerCharacter)
+		if (auto* Data = OwnerPlayerCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>())
+			Data->OnAimingStateChanged.Broadcast(bIsAiming);
 	BroadcastModuleDataChanged();
 }
 
@@ -153,7 +150,8 @@ bool ULxPlayerAimModule::CalculateAimResult(FLxPlayerAimResult& OutAimResult) co
 	OutAimResult.CameraRayStart = RayStart;
 	OutAimResult.CameraRayDirection = RayDirection;
 
-	const FVector RayEnd = RayStart + RayDirection * MaxAimDistance;
+	const auto* Player = OwnerPlayerCharacter.Get();
+	const FVector RayEnd = RayStart + RayDirection * MaxAimDistance * (Player ? Player->GetWildSenseMultiplier() : 1.00f);
 	const UWorld* World = GetWorld();
 	if (!World)
 	{
@@ -194,7 +192,7 @@ void ULxPlayerAimModule::SetTrackedAimFlow(ULxSkillFlowAsset* Flow)
 {
 	TrackedAimFlow = Flow && Flow->Nodes.ContainsByPredicate([](const ULxSkillFlowNode* Node)
 	{
-		return Node && Node->UsesMonsterTarget();
+		return Node && (Node->UsesMonsterTarget() || Node->RequiresSummonTarget());
 	}) ? Flow : nullptr;
 }
 
@@ -211,13 +209,17 @@ void ULxPlayerAimModule::ResolveMonsterSkillAim(FLxPlayerAimResult& Result,
 	const auto* Player = GetPlayerCharacter();
 	if (!Player || !Player->IsLocallyControlled() || !GetWorld()) return;
 	double BeastRange = 0.00, CorpseRange = 0.00;
+	bool bCommandEnemy = false;
 	for (const auto& Node : Nodes)
 	{
-		if (!Node || !Node->UsesMonsterTarget() || !FMath::IsFinite(Node->CompanionRangeMeters)) continue;
+		if (!Node) continue;
+		bCommandEnemy |= Node->RequiresSummonTarget();
+		if (!Node->UsesMonsterTarget() || !FMath::IsFinite(Node->CompanionRangeMeters)) continue;
 		double& Range = Node->Kind == ELxSkillFlowNodeKind::RaiseMonster ? CorpseRange : BeastRange;
 		Range = FMath::Max(Range, Node->CompanionRangeMeters * 100.00);
 	}
-	const double MaxRange = FMath::Max(BeastRange, CorpseRange);
+	const float WildSense = Player->GetWildSenseMultiplier();
+	const double MaxRange = bCommandEnemy ? MaxAimDistance * WildSense : FMath::Max(BeastRange * WildSense, CorpseRange);
 	if (MaxRange <= 0.00) return;
 
 	const FVector Origin = Player->GetActorLocation();
@@ -227,21 +229,26 @@ void ULxPlayerAimModule::ResolveMonsterSkillAim(FLxPlayerAimResult& Result,
 	const double Length = FMath::Min(FVector::Distance(Start, Result.AimLocation), FVector::Distance(Start, Origin) + MaxRange);
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(LxMonsterSkillAim), false, Player);
 	/** 比较实际角色或布娃娃位置，分别从镜头和角色检查可见性。 */
-	const auto CanSelect = [&](const ALxAICharacter* Target, const FVector& Contact)
+	const auto CanSelect = [&](const ALxBaseCharacter* Target, const FVector& Contact)
 	{
 		if (!IsValid(Target)) return false;
-		const double Range = CorpseRange > 0.00 && Target->CanRaiseAsSummon() ? CorpseRange
-			: BeastRange > 0.00 && Target->IsTameableBeast() ? BeastRange : 0.00;
+		const auto* AI = Cast<ALxAICharacter>(Target);
+		const bool bCorpse = AI && CorpseRange > 0.00 && AI->CanRaiseAsSummon();
+		const bool bEnemy = bCommandEnemy && Target->FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive()
+			&& !Target->IsHidden() && !Target->IsInvulnerable() && (!AI || AI->GetCurrentHealthRatio() > 0.00f)
+			&& Player->FindComponentByClass<ULxCharacterDataTransactionComponent>()->GetCharacterFactionRelation(Target) == ELxCharacterFactionRelation::Hostile;
+		const double Range = bEnemy ? MaxAimDistance * WildSense : bCorpse ? CorpseRange
+			: AI && BeastRange > 0.00 && AI->IsTameableBeast() ? BeastRange * WildSense : 0.00;
 		if (Range <= 0.00) return false;
-		const FVector Position = Target->GetCompanionTargetLocation();
+		const FVector Position = bCorpse ? AI->GetCompanionTargetLocation() : Target->GetActorLocation();
 		if (FVector::DistSquared(Position, Origin) > FMath::Square(Range)
-			|| FVector::DotProduct(Position - Origin, Direction.GetSafeNormal2D()) < 0.00) return false;
+			|| (!bEnemy && !bCorpse && FVector::DotProduct(Position - Origin, Direction.GetSafeNormal2D()) < 0.00)) return false;
 		FCollisionQueryParams Sight = Query;
 		Sight.AddIgnoredActor(Target);
 		return !GetWorld()->LineTraceTestByChannel(Start, Contact, ECC_Visibility, Sight)
 			&& !GetWorld()->LineTraceTestByChannel(Origin, Position, ECC_Visibility, Sight);
 	};
-	if (auto* Direct = Cast<ALxAICharacter>(Result.TargetActor))
+	if (auto* Direct = Cast<ALxBaseCharacter>(Result.TargetActor))
 	{
 		if (CanSelect(Direct, Result.AimLocation)) return;
 		Result.TargetActor = nullptr;
@@ -254,7 +261,7 @@ void ULxPlayerAimModule::ResolveMonsterSkillAim(FLxPlayerAimResult& Result,
 		Objects, FCollisionShape::MakeSphere(0.15f * 100.00f), Query);
 	for (const FHitResult& Hit : Hits)
 	{
-		auto* Target = Cast<ALxAICharacter>(Hit.GetActor());
+		auto* Target = Cast<ALxBaseCharacter>(Hit.GetActor());
 		const double Depth = FVector::DotProduct(Hit.ImpactPoint - Start, Direction);
 		if (Depth <= 0.00 || Depth > Length || !CanSelect(Target, Hit.ImpactPoint)) continue;
 		Result.TargetActor = Target;

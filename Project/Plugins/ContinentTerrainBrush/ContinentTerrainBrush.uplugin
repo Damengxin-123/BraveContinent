@@ -1,0 +1,20 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "1.0",
+  "FriendlyName": "跨区块地形笔刷",
+  "EnabledByDefault": true,
+  "Modules": [
+    {
+      "Name": "ContinentTerrainBrush",
+      "Type": "Editor",
+      "LoadingPhase": "PostEngineInit"
+    }
+  ],
+  "Plugins": [
+    {
+      "Name": "MeshPartition",
+      "Enabled": true
+    }
+  ]
+}

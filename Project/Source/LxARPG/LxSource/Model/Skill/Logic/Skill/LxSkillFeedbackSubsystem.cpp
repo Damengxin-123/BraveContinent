@@ -1,7 +1,7 @@
 #include "LxSkillFeedbackSubsystem.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "Engine/World.h"
-#include "LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxSource/Player/Characters/LxBaseCharacter.h"
 
 namespace
@@ -10,17 +10,17 @@ namespace
 	constexpr float FeedbackWindowSeconds = 4.00f;
 
 	/** 只广播到本次施法者已有的角色事件，监听者自行决定如何处理。 */
-	void BroadcastToCaster(ALxBaseCharacter* Caster, const FLxSkillFeedback& Feedback)
+	void BroadcastToCaster(ALxBaseCharacter* Caster, const FLxSkillFeedback& Feedback, bool bTransaction)
 	{
 		if (IsValid(Caster))
 		{
-			if (auto* Data = Caster->GetCharacterDataTransferComponent())
-				Data->OnSkillFeedback.Broadcast(Feedback);
+			if (auto* T = Caster->FindComponentByClass<ULxCharacterDataTransactionComponent>())
+				T->HandleEquipmentSkillFeedback(Feedback);
 		}
 	}
 }
 
-FGuid ULxSkillFeedbackSubsystem::BeginCast(ALxBaseCharacter* Caster, FGameplayTag SkillId)
+FGuid ULxSkillFeedbackSubsystem::BeginCast(ALxBaseCharacter* Caster, FGameplayTag SkillId, bool bNotifyRelease, bool bTransaction)
 {
 	UWorld* World = GetWorld();
 	if (!World || !IsValid(Caster) || Caster->GetWorld() != World || !Caster->HasAuthority()) return {};
@@ -28,10 +28,19 @@ FGuid ULxSkillFeedbackSubsystem::BeginCast(ALxBaseCharacter* Caster, FGameplayTa
 	const FGuid Id = FGuid::NewGuid();
 	FCastRecord& Record = Casts.Add(Id);
 	Record.Caster = Caster;
+	Record.bTransaction = bTransaction;
 	Record.SkillId = SkillId;
 	Record.Deadline = World->GetTimeSeconds() + FeedbackWindowSeconds;
 	World->GetTimerManager().SetTimer(Record.ExpiryTimer,
 		FTimerDelegate::CreateUObject(this, &ThisClass::ExpireCast, Id), FeedbackWindowSeconds, false);
+	if (bNotifyRelease)
+	{
+		FLxSkillFeedback Feedback;
+		Feedback.CastId = Id;
+		Feedback.SkillId = SkillId;
+		Feedback.Event = ELxEquipmentTrigger::Cast;
+		BroadcastToCaster(Caster, Feedback, bTransaction);
+	}
 	return Id;
 }
 
@@ -62,7 +71,7 @@ void ULxSkillFeedbackSubsystem::SubmitTargetFeedback(FGuid CastId, ELxEquipmentT
 	}
 	Feedback.DistinctTargets = Record->HitCharacters.Num();
 	// 监听者可结束流程或触发下一次施法；广播后不再访问原记录。
-	BroadcastToCaster(Record->Caster.Get(), Feedback);
+	BroadcastToCaster(Record->Caster.Get(), Feedback, Record->bTransaction);
 }
 
 void ULxSkillFeedbackSubsystem::FinishCast(FGuid CastId, bool bAllowMiss)
@@ -77,8 +86,9 @@ void ULxSkillFeedbackSubsystem::FinishCast(FGuid CastId, bool bAllowMiss)
 	Feedback.SkillId = Record->SkillId;
 	Feedback.Event = ELxEquipmentTrigger::Miss;
 	GetWorld()->GetTimerManager().ClearTimer(Record->ExpiryTimer);
+	const bool bTransaction = Record->bTransaction;
 	Casts.Remove(CastId);
-	if (bMiss) BroadcastToCaster(Caster, Feedback);
+	if (bMiss) BroadcastToCaster(Caster, Feedback, bTransaction);
 }
 
 void ULxSkillFeedbackSubsystem::ExpireCast(FGuid CastId)

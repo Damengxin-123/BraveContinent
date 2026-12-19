@@ -1,7 +1,7 @@
 #pragma once
-
 #include "CoreMinimal.h"
 #include "Animation/AnimNodeBase.h"
+#include "Animation/AnimSequenceBase.h"
 #include "Animation/AnimNode_SequencePlayer.h"
 #include "AnimNodes/AnimNode_BlendSpacePlayer.h"
 #include "AnimNodes/AnimNode_Slot.h"
@@ -50,6 +50,8 @@ struct LXARPG_API FLxAnimNode_ActionPlayer : public FLxAnimNode_ActionSource
 	UPROPERTY(EditAnywhere, Category="动作动画", meta=(DisplayName="是否接收动画通知", NeverAsPin))
 	bool bReceiveAnimationNotifies = true;
 
+	/** 固定图直接接收对应通道解析出的任意有效资源。 */
+	void BindNative(bool bAction) { bNativeReceiver = true; bAttackChannel = bAction; }
 	/** 返回缓存和混合所需的当前匹配、优先级及请求标识。 */
 	virtual FLxActionPoseState GetActionState() const override;
 
@@ -67,16 +69,48 @@ struct LXARPG_API FLxAnimNode_ActionPlayer : public FLxAnimNode_ActionSource
 	virtual void Evaluate_AnyThread(FPoseContext& Output) override;
 	/** 显示当前匹配结果及自动播放速率。 */
 	virtual void GatherDebugData(FNodeDebugData& DebugData) override;
-	/** 获取测试与调试使用的匹配快照。 */
+	/** 判断当前动作是否匹配，以便记录实际播放的动作编号。 */
 	bool IsMatched() const { return bMatched; }
-	/** 获取自动传入的播放速率，不作为节点配置暴露。 */
-	float GetAutomaticPlayRate() const { return AutomaticPlayRate; }
+	/** 从序列、蒙太奇或混合空间取得同一归一化进度。 */
+	float PlaybackProgress(UAnimInstance* Instance) const;
+	/** 从当前实际播放的序列取归一化进度，同步动作修正和通知。 */
+	float PosePhase() const
+	{
+		const auto* Clip = SequencePlayer.GetSequence();
+		return Clip ? FMath::Clamp(SequencePlayer.GetAccumulatedTime() / FMath::Max(Clip->GetPlayLength(), 0.01f), 0.f, 1.f) : 0.f;
+	}
+	/** 区分连招的反向挥击。 */
+	bool IsReturnCut() const
+	{
+		return SelectedSequence && SelectedSequence->GetName().Contains(TEXT("回砍"));
+	}
 	/** 原生资产推进后按实际进度生成一次结束事件，不使用技能配置时长。 */
 	bool CollectPlaybackEnd(UAnimInstance* Instance, FLxCharacterAnimationEvent& OutEvent);
 
 private:
-	/** 当前匹配的是全身动作，覆盖上半身分层。 */
-	bool bBodyAction = false;
+	/** 已在游戏线程解析的分层和过渡指令。 */
+	FLxActionPoseState PoseState;
+	/** 真实使用的资源，保留图节点静态配置用于恢复。 */
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimationAsset> SelectedAsset;
+	/** 当前动作是否使用静态图的混合输入。 */
+	bool bUseGraphInput = false;
+	/** 仅接收当前层指令的原生固定播放器。 */
+	bool bNativeReceiver = false;
+	/** 通过动作与节点共同允许的通知开关。 */
+	bool bAllowNotifies = true;
+	/** 当前动作允许贡献根运动。 */
+	bool bAllowRoot = false;
+	/** 游戏线程已解析的移动或瞄准输入。 */
+	FVector ResolvedInput = FVector::ZeroVector;
+	/** 归一化进度，负数使用正常时间。 */
+	float ManualPosition = -1.00f;
+	/** 同一实例迟到或重新同步时使用的首帧时间（秒）。 */
+	float SeekTime = 0.00f;
+	/** 初始化更换后的原生插槽。 */
+	bool bNewSlot = false;
+	/** 新资源接替时只停止自己创建的上一蒙太奇。 */
+	void StopOwnedMontage(UAnimInstance* Instance);
     /** 游戏线程决定的当前序列，工作线程只消费快照。 */
     UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> SelectedSequence;
     /** 装备改变动画资源时重置一次播放器，避免沿用旧资源的时间。 */

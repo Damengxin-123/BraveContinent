@@ -146,6 +146,8 @@ static void Repair()
 		UE_LOG(LogTemp, Error, TEXT("Seams 需要打开宽版勇者大陆地图。"));
 		return;
 	}
+	// 统一大陆关卡不再使用独立岛屿或旧高度图生成地表。
+	if (W->GetWorldSettings()->ActorHasTag(TEXT("群岛已并入大陆"))) return;
 	TArray<uint8> Bytes;
 	const FString File = FPaths::ProjectSavedDir() / TEXT("WideWorld/height.bin");
 	if (!FFileHelper::LoadFileToArray(Bytes, *File) || Bytes.Num() != Width*Height*sizeof(float))

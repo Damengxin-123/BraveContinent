@@ -12,7 +12,7 @@ class UTextBlock;
 class UImage;
 class UListView;
 class ULxEquipment;
-class ULxItemManufacturingComponent;
+class ULxManagedManufacturingModule;
 
 /** 放大的打造物品格子：继承现有物品提示，拖入只选择玩家已拥有的装备。 */
 UCLASS(BlueprintType, Blueprintable, DisplayName="打造装备格子")
@@ -21,7 +21,7 @@ class LXARPG_API ULxCraftingGridWidget : public ULxItemGridWidget
     GENERATED_BODY()
 public:
     /** 绑定制造组件并刷新格子引用及图标。 */
-    void SetManufacturingComponent(ULxItemManufacturingComponent* Component);
+    void SetManufacturingComponent(ULxManagedManufacturingModule* Component);
     /** 绑定蓝图布局后刷新初始显示。 */
     virtual void NativeConstruct() override;
 protected:
@@ -42,7 +42,7 @@ protected:
 private:
     /** 当前玩家的制造组件 */
     UPROPERTY(Transient, VisibleInstanceOnly, Category="装备打造|运行时", DisplayName="当前玩家的制造组件")
-    TObjectPtr<ULxItemManufacturingComponent> Manufacturing;
+    TObjectPtr<ULxManagedManufacturingModule> Manufacturing;
 };
 
 /** 装备打造界面逻辑；布局和美术全部由子类控件蓝图提供。 */
@@ -50,6 +50,21 @@ UCLASS(BlueprintType, Blueprintable, DisplayName="装备打造界面")
 class LXARPG_API ULxEquipmentCraftingWidget : public ULxUIBaseObject, public ILxItemQuickTransferInterface
 {
     GENERATED_BODY()
+
+private:
+	/** 打造完成时收到的业务结果。 */
+	UPROPERTY(Transient)
+	FLxEquipmentCraftResult CompletionSnapshot;
+	/** 打造界面还未发布最新结果。 */
+	bool bCompletionPending = false;
+
+
+protected:
+    /** 将一次结算交给新版表现层，旧蓝图继续接收原事件。 */
+    virtual void PresentCraftResult(const FLxEquipmentCraftResult& Result) {}
+	/** 把打造模块最新的装备、报价和词条选择显示到界面。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
 public:
     /** 打造台仅保存玩家装备引用，不作为物品提取来源。 */
     virtual bool GetQuickItemContainer_Implementation(FLxItemContainerAddress& OutContainer) const override;
@@ -70,10 +85,10 @@ public:
     void OnItemOperationCompleted(const FLxItemOperationResult& Result);
     /** 设置玩家制造组件并监听报价和装备更新。 */
     UFUNCTION(BlueprintCallable, Category="装备打造", DisplayName="设置制造组件")
-    void SetManufacturingComponent(ULxItemManufacturingComponent* Component);
+    void SetManufacturingComponent(ULxManagedManufacturingModule* Component);
     /** 向蓝图提供制造组件及选择状态。 */
     UFUNCTION(BlueprintPure, Category="装备打造", DisplayName="获取制造组件")
-    ULxItemManufacturingComponent* GetManufacturingComponent() const { return Manufacturing; }
+    ULxManagedManufacturingModule* GetManufacturingComponent() const { return Manufacturing; }
     /** 刷新原生绑定控件并通知子类蓝图。 */
     UFUNCTION(BlueprintCallable, Category="装备打造", DisplayName="刷新打造界面")
     void RefreshCrafting();
@@ -167,7 +182,7 @@ private:
     void RefreshEntryLists(ULxEquipment* Equipment);
     /** 当前制造组件 */
     UPROPERTY(Transient, VisibleInstanceOnly, Category="装备打造|运行时", DisplayName="当前制造组件")
-    TObjectPtr<ULxItemManufacturingComponent> Manufacturing;
+    TObjectPtr<ULxManagedManufacturingModule> Manufacturing;
     /** 点击强化。 */
     UFUNCTION(Category="装备打造", DisplayName="点击强化")
     void HandleEnhance();

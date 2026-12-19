@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "Kismet/BlueprintFunctionLibrary.h"
 #include "Styling/SlateBrush.h"
 #include "LxSkillDetailWidget.generated.h"
@@ -51,9 +51,14 @@ public:
 
 /** 技能详情原生逻辑；布局由“技能详情”子类蓝图编辑。 */
 UCLASS(Blueprintable, meta=(DisplayName="技能详情组件", Category="界面|技能背包"))
-class LXARPG_API ULxSkillDetailWidget : public UUserWidget
+class LXARPG_API ULxSkillDetailWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
+
+private:
+	/** 根据选中的技能快照刷新详情和符文效果。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
 public:
 	/** 蓝图控件构造完成后同步图标和富文本。 */
 	virtual void NativeConstruct() override;

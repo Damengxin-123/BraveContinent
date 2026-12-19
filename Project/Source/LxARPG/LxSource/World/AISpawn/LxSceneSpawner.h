@@ -51,6 +51,9 @@ public:
 	/** 住宅地界判定沿用城内区域，无须激活城内角色。 */
 	const TArray<TObjectPtr<ATriggerBox>>& GetCityVolumes() const { return CityVolumes; }
 
+	/** 判断位置是否在现有城内触发区，用于区域装备奖励。 */
+	bool IsInsideCity(const FVector& Location) const;
+
 	/** 声明共享的城内激活状态同步。 */
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
@@ -65,9 +68,6 @@ private:
 	virtual void UpdateManagedActors(TConstArrayView<const APawn*> Players) override;
 	/** 从玩家眼高向目标做遮挡测试，角色胶囊不参与遮挡。 */
 	bool HasClearSight(const APawn& Player, const FVector& Target) const;
-
-	/** 判断坐标是否位于任一城内触发盒内。 */
-	bool IsInsideCity(const FVector& Location) const;
 
 	/** 依据玩家进出城切换区域状态，并分批创建配置中的 NPC。 */
 	void UpdateCity(bool bPlayerInside);
@@ -110,6 +110,11 @@ private:
 
 	/** 下一项出场配置的索引，用于轮流重试暂时被占用的出生点。 */
 	int32 NextCityNpcIndex = 0;
+	/** 避免场景管理器反复提交同一个待生成 NPC。 */
+	bool bCityNpcQueued = false;
+
+	/** 创建已轮到的城内 NPC，离城后跳过尚未执行的请求。 */
+	void SpawnCityNpc(int32 Index);
 
 	/** 记录场景背景行人在接管前的可见和更新设置。 */
 	struct FCityAmbientState

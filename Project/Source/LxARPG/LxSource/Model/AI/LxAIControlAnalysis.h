@@ -8,7 +8,7 @@
 
 class AActor;
 class ULxAIBehaviorTreeAsset;
-class ULxCharacterBehaviorControlComponent;
+class ULxCharacterDataTransactionComponent;
 
 /** 仇恨目标开始、结束或切换动作时向订阅者报告。 */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnLxAIHostileMotionChanged,
@@ -18,7 +18,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnLxAIHostileMotionChanged,
 struct FLxAIHostileMotionRecord
 {
 	/** 已订阅的角色运动控制组件。 */
-	TWeakObjectPtr<ULxCharacterBehaviorControlComponent> Movement;
+	TWeakObjectPtr<ULxCharacterDataTransactionComponent> Movement;
 	/** 本分析会话在目标运动组件上的委托句柄。 */
 	FDelegateHandle Binding;
 	/** 从运动事件同步的当前动作。 */
@@ -103,7 +103,7 @@ public:
 	void CompleteChaseReturn() { bReturningFromChase = false; }
 
 	/** 目标进入当前仇恨列表时绑定运动组件，并同步已在执行的动作。 */
-	void TrackHostileMotion(AActor* Target, ULxCharacterBehaviorControlComponent* Movement);
+	void TrackHostileMotion(AActor* Target, ULxCharacterDataTransactionComponent* Movement);
 	/** 仇恨条目失效或阵营变化时，立即释放该目标的绑定。 */
 	void ForgetHostileMotion(const TWeakObjectPtr<AActor>& Target);
 	/** 结束分析或暂时休眠时清空全部仇恨运动绑定。 */

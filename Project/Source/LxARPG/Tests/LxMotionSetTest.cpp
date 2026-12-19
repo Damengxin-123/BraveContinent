@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "Misc/ScopeExit.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -14,20 +15,17 @@
 #include "LxSource/Player/AnimInstance/LxAnimInstanceBase.h"
 #include "LxSource/Player/Characters/LxBaseCharacter.h"
 #include "LxSource/Model/Animation/DataType/LxMotionSet.h"
-#include "LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
-#include "LxSource/Model/Effect/Logic/LxCharacterEffectProcessComponent.h"
-#include "LxSource/Model/BehaviorControl/LxCharacterBehaviorControlComponent.h"
 #include "LxSource/Model/Tags/LxGameplayTags.h"
 #include "LxSource/Model/Tags/LxAttributeEntryTags.h"
 
-/** 用正式橙色角色与未配置动画蓝图的同骨架角色验证共享动作集。 */
+/** 用人类男性派生测试角色与未配置动画蓝图的同骨架角色验证共享动作集。 */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLxMotionSetTest, "BraveContinent.Animation.HumanoidMotionSet",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FLxMotionSetTest::RunTest(const FString& Parameters)
 {
-	auto* Class = LoadClass<ALxBaseCharacter>(nullptr, TEXT("/Game/项目内容/功能资产/角色资产/玩家角色资产/通用人形/人形冒险者.人形冒险者_C"));
-	if (!TestNotNull(TEXT("正式人形角色"), Class)) return false;
+	auto* Class = LoadClass<ALxBaseCharacter>(nullptr, TEXT("/Game/项目内容/测试资产/架构测试/角色/测试角色.测试角色_C"));
+	if (!TestNotNull(TEXT("人类男性派生测试角色"), Class)) return false;
 	const auto* Defaults = Class->GetDefaultObject<ALxBaseCharacter>();
 	const auto* Set = Defaults->MotionSet.Get();
 	if (!TestNotNull(TEXT("橙色角色已指定动作集"), Set)) return false;
@@ -57,7 +55,7 @@ bool FLxMotionSetTest::RunTest(const FString& Parameters)
 	auto* Instance = Cast<ULxAnimInstanceBase>(Mesh->GetAnimInstance());
 	if (!TestNotNull(TEXT("人形动画实例"), Instance)) return false;
 	auto* Move = Hero->GetCharacterMovement();
-	auto* Behavior = Hero->GetCharacterBehaviorControlComponent();
+	auto* Behavior = Hero->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	Move->SetMovementMode(MOVE_Walking);
 	Move->Velocity = FVector(198, 0, 0);
 	Behavior->RefreshBaseBehaviorState();
@@ -111,8 +109,8 @@ bool FLxMotionSetTest::RunTest(const FString& Parameters)
 	Hit.Impact.Direction = FVector::RightVector;
 	Move->Velocity = FVector(80, 0, 0);
 	FLxDamageReceiveResult Result;
-	Hero->GetCharacterEffectProcessComponent()->ReceiveIncomingEffectPackage(Hit, Result, true);
-	TestFalse(TEXT("致命效果进入死亡流程"), Hero->GetCharacterAttributeComponent()->IsCharacterAlive());
+	Hero->FindComponentByClass<ULxCharacterDataTransactionComponent>()->ReceiveIncomingEffectPackage(Hit, Result, true);
+	TestFalse(TEXT("致命效果进入死亡流程"), Hero->FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive());
 	TestTrue(TEXT("骨盆交给物理"), Mesh->IsSimulatingPhysics(Set->PelvisBone));
 	const float StartHeight = Mesh->GetSocketLocation(Set->PelvisBone).Z;
 	/** 独立世界没有编辑器帧循环，逐步推进并等待自己的 Chaos 场景。 */
@@ -130,7 +128,7 @@ bool FLxMotionSetTest::RunTest(const FString& Parameters)
 	const float FloorHeight = Mesh->GetCenterOfMass(Set->PelvisBone).Z;
 	AddInfo(FString::Printf(TEXT("骨盆从 %.2f 米落到 %.2f 米"), StartHeight * 0.01f, FloorHeight * 0.01f));
 	TestTrue(TEXT("布娃娃倒在地面上"), FloorHeight < StartHeight - 10.0f && FloorHeight > -5.0f);
-	Hero->GetCharacterAttributeComponent()->SetCharacterAlive();
+	Hero->FindComponentByClass<ULxCharacterDataTransactionComponent>()->SetCharacterAlive();
 	TestFalse(TEXT("复活交还动画控制"), Mesh->IsSimulatingPhysics(Set->PelvisBone));
 	TestTrue(TEXT("复活恢复网格和胶囊"), Mesh->GetRelativeTransform().Equals(OriginalTransform) &&
 		Hero->GetCapsuleComponent()->GetCollisionEnabled() == OriginalCollision);

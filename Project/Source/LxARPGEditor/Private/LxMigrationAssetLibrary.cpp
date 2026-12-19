@@ -14,7 +14,7 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/SavePackage.h"
-#include "LxARPG/Migration/LxMigrationSampleCharacter.h"
+#include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
 #include "LxARPG/Migration/LxMigrationPulse.h"
 #include "LxARPG/Migration/LxMigrationServiceActor.h"
 #include "Components/StaticMeshComponent.h"
@@ -82,14 +82,14 @@ FString ULxMigrationAssetLibrary::BuildSampleAssets()
     TSharedPtr<FJsonObject> Index;
     if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(IndexText), Index)) return TEXT("失败：索引不是有效JSON");
 
-    UBlueprint* PlayerBP = SampleBlueprint(TEXT("测试旅人"), ALxMigrationSampleCharacter::StaticClass());
+    // 测试蓝图只继承正式男性角色，重建测试资产时不覆盖其模型和动画。
+    UClass* MaleClass = LoadClass<ALxPlayerCharacter>(nullptr, TEXT("/Game/项目内容/功能资产/角色资产/玩家角色资产/通用人形/人类男性.人类男性_C"));
+    if (!MaleClass) return TEXT("失败：人类男性角色不存在");
+    UBlueprint* PlayerBP = SampleBlueprint(TEXT("测试角色"), MaleClass);
+    if (!PlayerBP || PlayerBP->ParentClass != MaleClass) return TEXT("失败：测试角色的父类应为人类男性");
     FKismetEditorUtilities::CompileBlueprint(PlayerBP);
-    ALxMigrationSampleCharacter* Player = CastChecked<ALxMigrationSampleCharacter>(PlayerBP->GeneratedClass->GetDefaultObject());
-    Player->GetMesh()->SetSkeletalMesh(LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/外部资产/模型/骨骼网格体/SKM_Manny_Simple.SKM_Manny_Simple")));
-    Player->GetMesh()->SetRelativeLocation(FVector(0.00,0.00,-90.00));
-    Player->GetMesh()->SetRelativeRotation(FRotator(0.00,-90.00,0.00));
-    Player->GetMesh()->SetAnimInstanceClass(LoadClass<UAnimInstance>(nullptr, TEXT("/Game/外部资产/动画/动画蓝图/ABP_Unarmed.ABP_Unarmed_C")));
-    Player->InitialItems.Reset(); Player->InitialSkills.Reset(); Player->InitialProfessions.Reset();
+    // 服务台的测试物品不写入正式玩家的初始背包。
+    TArray<FLxItemQuote> SampleItems;
 
     // 先构建被技能表引用的流程，不依赖原项目的美术资产。
     ULxSkillFlowAsset* Flow = SampleAsset<ULxSkillFlowAsset>(TEXT("测试冲击"));
@@ -125,8 +125,7 @@ FString ULxMigrationAssetLibrary::BuildSampleAssets()
             for (const auto& Row : Table->GetRowMap())
             {
                 const FLxItemInformationBase* Item = reinterpret_cast<const FLxItemInformationBase*>(Row.Value);
-                if (Key.Contains(TEXT("Skill"))) Player->InitialSkills.Add(Item->ItemIDTag);
-                else Player->InitialItems.Add(FLxItemQuote(Item->ItemIDTag, Item->ItemType == ELxItemType::Equipment ? 1 : (Item->ItemSellPrice == 1 && Item->ItemType == ELxItemType::Material ? 100 : 5)));
+                if (!Key.Contains(TEXT("Skill"))) SampleItems.Add(FLxItemQuote(Item->ItemIDTag, Item->ItemType == ELxItemType::Equipment ? 1 : (Item->ItemSellPrice == 1 && Item->ItemType == ELxItemType::Material ? 100 : 5)));
             }
         }
     }
@@ -141,7 +140,6 @@ FString ULxMigrationAssetLibrary::BuildSampleAssets()
         Profession->ProfessionCategory = I==2 ? ELxProfessionTreeCategory::Gathering : ELxProfessionTreeCategory::Combat;
         for (int32 Level=0; Level<3; ++Level) { FLxProfessionLevelEffectConfig Config; Config.LevelEntryQuotes.Add(Entry(I==1 ? TEXT("词条.属性修改.标量.智慧增加1") : TEXT("词条.属性修改.标量.力量增加1"),2.00f)); Profession->Levels.Add(Config); }
         Tree->Professions.Add(Profession);
-        if (I==0) Player->InitialProfessions.Add(Profession->ProfessionID);
     }
     Tree->RefreshAllLevelExperience();
     const TArray<FText> ProfessionErrors = Tree->ValidateConfiguration();
@@ -205,10 +203,10 @@ FString ULxMigrationAssetLibrary::BuildSampleAssets()
     auto& Config=Service->Interaction->FeatureConfig;
     Config.bEnableTreasureChest=true; Config.bEnableWarehouse=true; Config.bEnableTradeContainer=true; Config.bEnableTriggerMechanism=true; Config.bEnableItemTransfer=true; Config.bEnableFunctionPage=true; Config.bEnableQuest=true;
     Config.bEnableProfessionLearning = true;
-    Config.TreasureChestConfig.ItemList=Player->InitialItems; Config.TreasureChestConfig.AcquireCompletionLimit=1;
+    Config.TreasureChestConfig.ItemList=SampleItems; Config.TreasureChestConfig.AcquireCompletionLimit=1;
     Config.WarehouseConfig.SlotCount=20;
     Config.TradeContainerConfig.TradeItems.Reset();
-    for (const FLxItemQuote& Item : Player->InitialItems)
+    for (const FLxItemQuote& Item : SampleItems)
     {
         FLxTradeItemConfig Offer; Offer.ItemIDTag=Item.ItemIDTag;
         // 装备不可堆叠，超过模板上限会生成空商品槽。

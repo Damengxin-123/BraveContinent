@@ -1,8 +1,63 @@
 #include "LxQuestSeriesAsset.h"
 
+#include "LxARPG/LxSource/Model/Item/DataType/ConstData/LxItemConstData.h"
+
 #if WITH_EDITOR
 #include "EdGraph/EdGraph.h"
 #endif
+
+bool FLxQuestNodeDefinition::MatchesItem(FGameplayTag Item) const
+{
+	const auto* Info = LxItemConfig::GetItemData(Item);
+	return GoalItems.ContainsByPredicate([Item, Info](FGameplayTag Target)
+	{
+		return Item.MatchesTag(Target) || (Info && Info->QuestCategories.HasTag(Target));
+	});
+}
+
+bool FLxQuestNodeDefinition::MatchesMonster(FGameplayTag Kind) const
+{
+	return GoalMonsters.ContainsByPredicate([Kind](FGameplayTag Target) { return Kind.MatchesTag(Target); });
+}
+
+FText FLxQuestNodeDefinition::GetGoalLabel() const
+{
+	FText Action;
+	switch (Goal)
+	{
+	case ELxQuestGoal::Deliver: Action = INVTEXT("交付"); break;
+	case ELxQuestGoal::MonsterKill: Action = INVTEXT("击杀"); break;
+	case ELxQuestGoal::Collect: Action = INVTEXT("持有"); break;
+	case ELxQuestGoal::Use: Action = INVTEXT("使用"); break;
+	case ELxQuestGoal::Craft: Action = INVTEXT("制作"); break;
+	case ELxQuestGoal::Equip: Action = INVTEXT("穿戴"); break;
+	case ELxQuestGoal::FieldKill: Action = FText::Format(INVTEXT("击败 {0} 档区域怪物"), FieldTier); break;
+	case ELxQuestGoal::EliteKill: Action = FText::Format(INVTEXT("击败 {0} 档区域头目"), FieldTier); break;
+	default: return FText::GetEmpty();
+	}
+	TArray<FText> Names;
+	if (Goal != ELxQuestGoal::FieldKill && Goal != ELxQuestGoal::EliteKill)
+	{
+		for (const FGameplayTag Tag : Goal == ELxQuestGoal::MonsterKill ? GoalMonsters : GoalItems)
+		{
+			if (!Tag.IsValid()) continue;
+			const auto* Info = Goal == ELxQuestGoal::MonsterKill ? nullptr : LxItemConfig::GetItemData(Tag);
+			Names.Add(Info && !Info->ItemDisplayName.IsEmpty() ? Info->ItemDisplayName : FText::FromName(Tag.GetTagLeafName()));
+		}
+	}
+	return FText::Format(INVTEXT("{0}{1}"), Action, FText::Join(INVTEXT("或"), Names));
+}
+
+FText FLxQuestNodeDefinition::GetGoalCounter(int32 Progress) const
+{
+	return Goal == ELxQuestGoal::Dialogue ? FText::GetEmpty() : FText::Format(INVTEXT("{0}/{1}"), Progress, GoalCount);
+}
+
+FText FLxQuestNodeDefinition::FormatGoalProgress(int32 Progress) const
+{
+	const FText Label = GetGoalLabel();
+	return Label.IsEmpty() ? FText::GetEmpty() : FText::Format(INVTEXT("{0} {1}"), Label, GetGoalCounter(Progress));
+}
 
 FPrimaryAssetId ULxQuestSeriesAsset::GetPrimaryAssetId() const
 {

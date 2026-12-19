@@ -22,8 +22,6 @@
 #include "LxSkillTriggerUnitSpec.h"
 #include "LxSkillUnitCreateParams.generated.h"
 
-class AActor;
-
 /** 投射物技能单元创建参数，只暴露投射物自身需要的配置。 */
 USTRUCT(BlueprintType, DisplayName="投射物技能单元创建参数")
 struct FLxProjectileSkillUnitCreateParams

@@ -80,13 +80,7 @@ void ULxMainMenuWidget::RefreshMenu()
 
 void ULxMainMenuWidget::HandleMenuStateChanged()
 {
-	ReceiveMenuChanged();
-	RefreshCharacterPages();
-	if (auto* Panel = Cast<ULxCharacterPanelWidget>(GetWidgetFromName(TEXT("角色管理窗口"))); Panel && Panel->IsVisible()) Panel->RefreshCharacters();
-	if (auto* SavePanel = Cast<ULxWorldSavePanelWidget>(GetWidgetFromName(TEXT("地图存档界面"))))
-	{
-		SavePanel->SetMenuOwner(this); SavePanel->RefreshSaves();
-	}
+	RequestUIRefresh();
 }
 
 void ULxMainMenuWidget::SetActivePanel(ELxMainMenuPanel Panel)
@@ -398,4 +392,16 @@ ESlateVisibility ULxMainMenuWidget::GetSettingsSelectionVisibility() const
 ESlateVisibility ULxMainMenuWidget::GetQuitSelectionVisibility() const
 {
 	return GetMenuSelectionVisibility(TEXT("退出游戏"));
+}
+
+void ULxMainMenuWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	ReceiveMenuChanged();
+	RefreshCharacterPages();
+	if (auto* Panel = Cast<ULxCharacterPanelWidget>(GetWidgetFromName(TEXT("角色管理窗口"))); Panel && Panel->IsVisible()) Panel->RefreshCharacters();
+	if (auto* SavePanel = Cast<ULxWorldSavePanelWidget>(GetWidgetFromName(TEXT("地图存档界面"))))
+	{
+		SavePanel->SetMenuOwner(this); SavePanel->RefreshSaves();
+	}
 }

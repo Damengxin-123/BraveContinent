@@ -56,35 +56,10 @@ void ULxCharacterPanelWidget::OpenPanel(ULxMainMenuWidget* Owner)
 
 void ULxCharacterPanelWidget::RefreshCharacters()
 {
-	if (!Menu.IsValid()) return;
-	if (bCreationMode) { ReceiveCharactersChanged(); return; }
-	const auto Profiles = Menu->GetCharacters();
-	if (!Profiles.ContainsByPredicate([this](const FLxSaveProfile& P) { return P.ID == PendingCharacterID; }))
-		PendingCharacterID = Profiles.IsEmpty() ? FGuid() : Profiles[0].ID;
-	FLxSaveProfile Current; Menu->GetSelectedCharacter(Current);
-	if (auto* List = Cast<UVerticalBox>(GetWidgetFromName(TEXT("CharacterList"))); List && EntryWidgetClass)
-	{
-		// 只在条目数量改变时重建，点击选中不会在按钮回调期间销毁自身。
-		if (List->GetChildrenCount() != Profiles.Num())
-		{
-			List->ClearChildren();
-			for (int32 Index = 0; Index < Profiles.Num(); ++Index)
-			{
-				auto* Entry = NewObject<ULxCharacterEntryWidget>(this, EntryWidgetClass, NAME_None, RF_Transient); Entry->Initialize();
-				List->AddChildToVerticalBox(Entry)->SetPadding(FMargin(2, 2));
-			}
-		}
-		for (int32 Index = 0; Index < Profiles.Num(); ++Index)
-			if (auto* Entry = Cast<ULxCharacterEntryWidget>(List->GetChildAt(Index)))
-				Entry->SetEntry(this, Profiles[Index], Menu->GetCharacterRaceByID(Profiles[Index].ID), Profiles[Index].ID == PendingCharacterID, Profiles[Index].ID == Current.ID);
-	}
-	if (auto* Text = Cast<UTextBlock>(GetWidgetFromName(TEXT("CountText")))) Text->SetText(FText::FromString(FString::Printf(TEXT("%d 个角色"), Profiles.Num())));
-	const auto* Selected = Profiles.FindByPredicate([this](const FLxSaveProfile& P) { return P.ID == PendingCharacterID; });
-	if (auto* Text = Cast<UTextBlock>(GetWidgetFromName(TEXT("SelectionText")))) Text->SetText(FText::FromString(Selected ? TEXT("已选角色：") + Selected->Name : TEXT("尚未选择角色")));
-	if (auto* Empty = GetWidgetFromName(TEXT("EmptyText"))) Empty->SetVisibility(Profiles.IsEmpty() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	for (const TCHAR* Name : {TEXT("DeleteButton"), TEXT("SelectButton")})
-		if (auto* Button = GetWidgetFromName(Name)) Button->SetIsEnabled(Selected && Menu->CanInteract());
-	ReceiveCharactersChanged();
+	CharacterProfilesSnapshot = Menu.IsValid() ? Menu->GetCharacters() : TArray<FLxSaveProfile>();
+	FLxSaveProfile Current;
+	SelectedCharacterSnapshot = Menu.IsValid() && Menu->GetSelectedCharacter(Current) ? Current.ID : FGuid();
+	RequestUIRefresh();
 }
 
 void ULxCharacterPanelWidget::SelectPending(const FGuid& CharacterID)
@@ -135,7 +110,7 @@ void ULxCharacterPanelWidget::SubmitCreate()
 	FString Error;
 	const FString Name = Input ? Input->GetText().ToString().TrimStartAndEnd() : FString();
 	if (Name.IsEmpty()) Error = TEXT("请输入角色名称。");
-	else if (!Combo || Combo->GetSelectedIndex() < 0) Error = TEXT("请选择可用的角色种族。");
+	else if (!Combo || Combo->GetSelectedIndex() < 0) Error = TEXT("请选择人类男性或人类女性。");
 	else
 	{
 		const int32 PreviousCount = Menu->GetCharacterCount();
@@ -148,7 +123,7 @@ void ULxCharacterPanelWidget::SubmitCreate()
 
 void ULxCharacterPanelWidget::HandleRaceChanged(FString SelectedItem, ESelectInfo::Type SelectionType)
 {
-	if (auto* Text = Cast<UTextBlock>(GetWidgetFromName(TEXT("RacePreviewText")))) Text->SetText(FText::FromString(SelectedItem.IsEmpty() ? TEXT("请选择种族") : SelectedItem));
+	if (auto* Text = Cast<UTextBlock>(GetWidgetFromName(TEXT("RacePreviewText")))) Text->SetText(FText::FromString(SelectedItem.IsEmpty() ? TEXT("请选择角色类型") : SelectedItem));
 }
 
 void ULxCharacterPanelWidget::Cancel()
@@ -162,4 +137,38 @@ FReply ULxCharacterPanelWidget::NativeOnKeyDown(const FGeometry& Geometry, const
 {
 	if (Event.GetKey() == EKeys::Escape) { Cancel(); return FReply::Handled(); }
 	return Super::NativeOnKeyDown(Geometry, Event);
+}
+
+void ULxCharacterPanelWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	if (!Menu.IsValid()) return;
+	if (bCreationMode) { ReceiveCharactersChanged(); return; }
+	const auto& Profiles = CharacterProfilesSnapshot;
+	if (!Profiles.ContainsByPredicate([this](const FLxSaveProfile& P) { return P.ID == PendingCharacterID; }))
+		PendingCharacterID = Profiles.IsEmpty() ? FGuid() : Profiles[0].ID;
+	const FGuid SelectedID = SelectedCharacterSnapshot;
+	if (auto* List = Cast<UVerticalBox>(GetWidgetFromName(TEXT("CharacterList"))); List && EntryWidgetClass)
+	{
+		// 只在条目数量改变时重建，点击选中不会在按钮回调期间销毁自身。
+		if (List->GetChildrenCount() != Profiles.Num())
+		{
+			List->ClearChildren();
+			for (int32 Index = 0; Index < Profiles.Num(); ++Index)
+			{
+				auto* Entry = NewObject<ULxCharacterEntryWidget>(this, EntryWidgetClass, NAME_None, RF_Transient); Entry->Initialize();
+				List->AddChildToVerticalBox(Entry)->SetPadding(FMargin(2, 2));
+			}
+		}
+		for (int32 Index = 0; Index < Profiles.Num(); ++Index)
+			if (auto* Entry = Cast<ULxCharacterEntryWidget>(List->GetChildAt(Index)))
+				Entry->SetEntry(this, Profiles[Index], Menu->GetCharacterRaceByID(Profiles[Index].ID), Profiles[Index].ID == PendingCharacterID, Profiles[Index].ID == SelectedID);
+	}
+	if (auto* Text = Cast<UTextBlock>(GetWidgetFromName(TEXT("CountText")))) Text->SetText(FText::FromString(FString::Printf(TEXT("%d 个角色"), Profiles.Num())));
+	const auto* Selected = Profiles.FindByPredicate([this](const FLxSaveProfile& P) { return P.ID == PendingCharacterID; });
+	if (auto* Text = Cast<UTextBlock>(GetWidgetFromName(TEXT("SelectionText")))) Text->SetText(FText::FromString(Selected ? TEXT("已选角色：") + Selected->Name : TEXT("尚未选择角色")));
+	if (auto* Empty = GetWidgetFromName(TEXT("EmptyText"))) Empty->SetVisibility(Profiles.IsEmpty() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	for (const TCHAR* Name : {TEXT("DeleteButton"), TEXT("SelectButton")})
+		if (auto* Button = GetWidgetFromName(Name)) Button->SetIsEnabled(Selected && Menu->CanInteract());
+	ReceiveCharactersChanged();
 }

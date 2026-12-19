@@ -1,4 +1,5 @@
 #include "LxInteractionNode.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxInteractableComponent.h"
 #include "LxSource/World/InteractionObjects/LxHouseFurniture.h"
 #include "LxARPG/LxSource/Model/Interaction/DataType/LxInteractionTreeAsset.h"
@@ -7,8 +8,8 @@
 #include "LxInteractionActionComponentBase.h"
 #include "LxARPG/LxSource/Model/Quest/Logic/LxQuestStaticDataModule.h"
 #include "LxARPG/LxSource/Systems/LxGameInstanceSubsystem.h"
+#include "LxARPG/LxSource/Systems/WorldInfo/LxWorldInfoManager.h"
 #include "LxARPG/LxSource/Systems/StaticDataSystem/LxGlobalStaticDataManager.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/Model/PlayerControl/Logic/LxPlayerInteractionModule.h"
 #include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
 
@@ -119,12 +120,22 @@ bool ULxInteractionNode::CheckCommonRequirement(ULxPlayerInteractionModule* Play
 	if (const auto* Provider = GetTypedOuter<ULxInteractableComponent>();
 		Provider && !LxHouseFurniture::CanUse(Provider->GetOwner(), PlayerCharacter))
 		return false;
-	const ULxCharacterDataTransferComponent* DataTransferComponent = PlayerCharacter
-		? PlayerCharacter->GetCharacterDataTransferComponent()
+	const ULxCharacterDataTransactionComponent* Transaction = PlayerCharacter
+		? PlayerCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>()
 		: nullptr;
-	if (!DataTransferComponent)
+	if (!Transaction)
 	{
 		return false;
+	}
+	if (Requirement.bRequiresThunderstorm)
+	{
+		const auto* Provider = GetTypedOuter<ULxInteractableComponent>();
+		const auto* Anchor = Provider ? Provider->GetOwner() : nullptr;
+		const auto* Game = ULxGameInstanceSubsystem::GetInstance(PlayerCharacter->GetWorld());
+		const auto* Clock = Game ? Game->GetWorldInfoManager() : nullptr;
+		if (!Anchor || !Clock
+			|| Clock->GetLocalWeather(FVector2D(Anchor->GetActorLocation()) / 100.00).Thunderstorm < 0.10f)
+			return false;
 	}
 
 	bool bHasOptional = false;
@@ -155,12 +166,12 @@ bool ULxInteractionNode::CheckCommonRequirement(ULxPlayerInteractionModule* Play
 			NecessaryItems.Add(ItemRequirement.ToItemQuote());
 		}
 		else if (!EvaluateCondition(ItemRequirement.Mode,
-			DataTransferComponent->CheckHaveBackpackItemList({ItemRequirement.ToItemQuote()})))
+			Transaction->CheckHaveItemList({ItemRequirement.ToItemQuote()})))
 		{
 			return false;
 		}
 	}
-	if (!NecessaryItems.IsEmpty() && !DataTransferComponent->CheckHaveBackpackItemList(NecessaryItems))
+	if (!NecessaryItems.IsEmpty() && !Transaction->CheckHaveItemList(NecessaryItems))
 	{
 		return false;
 	}
@@ -180,7 +191,7 @@ bool ULxInteractionNode::CheckCommonRequirement(ULxPlayerInteractionModule* Play
 				&& QuestRequirement.QuestId.MatchesTag(QuestRequirement.QuestSeriesId)
 				&& !QuestRequirement.AllowedStates.IsEmpty()
 				&& QuestData->GetQuestNode(QuestRequirement.QuestSeriesId, QuestRequirement.QuestId, QuestDefinition)
-				&& QuestRequirement.AllowedStates.Contains(DataTransferComponent->GetQuestState(
+				&& QuestRequirement.AllowedStates.Contains(Transaction->GetQuestState(
 					QuestRequirement.QuestSeriesId, QuestRequirement.QuestId));
 			if (!EvaluateCondition(QuestRequirement.Mode, bSatisfied))
 			{
@@ -192,7 +203,7 @@ bool ULxInteractionNode::CheckCommonRequirement(ULxPlayerInteractionModule* Play
 	for (const FLxInteractionAttributeRequirement& AttributeRequirement : Requirement.RequiredAttributes)
 	{
 		float AttributeValue = 0.0f;
-		const bool bSatisfied = DataTransferComponent->QueryCharacterAttributeValue(
+		const bool bSatisfied = Transaction->QueryCharacterAttributeValue(
 			AttributeRequirement.AttributeIDTag, AttributeValue) && AttributeValue >= AttributeRequirement.MinValue;
 		if (!EvaluateCondition(AttributeRequirement.Mode, bSatisfied))
 		{
@@ -203,7 +214,7 @@ bool ULxInteractionNode::CheckCommonRequirement(ULxPlayerInteractionModule* Play
 	if (!Requirement.StateRequirements.IsEmpty())
 	{
 		FGameplayTagContainer CurrentStateTags;
-		DataTransferComponent->GetAllCharacterStateTags(CurrentStateTags);
+		Transaction->GetAllStateTags(CurrentStateTags);
 		for (const FLxInteractionStateRequirement& StateRequirement : Requirement.StateRequirements)
 		{
 			if (!EvaluateCondition(StateRequirement.Mode, CurrentStateTags.HasTag(StateRequirement.StateTag)))

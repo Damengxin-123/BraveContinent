@@ -193,7 +193,7 @@ def shore_plain(h,coast):
     old += (np.maximum(1.4,target)-old)*mask
 
 
-def materials(h):
+def biome_weights(h):
     """以新高程和坡度重算岩石与岸沙，保持森林、沙漠的分区及港口周围的原色。"""
     mask = np.array(Image.open(OUT/"biome_base.png"))
     slope = np.hypot(*np.gradient(h,10))
@@ -204,7 +204,12 @@ def materials(h):
                rock*255,beach*255]
     for k,target in enumerate(weights):
         mask[...,k] = np.rint(mask[...,k]*(1-native)+target*native).astype(np.uint8)
-    Image.fromarray(mask).save(OUT/"biome.png")
+    return Image.fromarray(mask)
+
+
+def materials(h):
+    """保存供宽版地图制作流程使用的生境遮罩。"""
+    biome_weights(h).save(OUT/"biome.png")
 
 
 def terrain():

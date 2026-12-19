@@ -8,37 +8,22 @@
 #include "LxCharacterIdentityTypes.h"
 #include "LxARPG/LxSource/Model/Attribute/DataType/LxAttributeEnumType.h"
 #include "LxARPG/LxSource/Model/Entry/DataType/LxItemEntryData.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterFeature.h"
 #include "LxBaseCharacter.generated.h"
 
 class ULxMotionSet;
 class ULxInteractionTreeAsset;
 class ALxSceneNpcManager;
+class UNavigationInvokerComponent;
 class UDataTable;
 class UTexture2D;
 class UWidgetComponent;
-class ULxCharacterAnimationProcessComponent;
-class ULxCharacterAttributeComponent;
 class ULxCharacterAnchorPointComponent;
-class ULxCharacterBackpackModule;
-class ULxCharacterBuffModule;
-class ULxCharacterCloseCombatModule;
-class ULxCharacterCombatComponent;
-class ULxCharacterContentComponent;
-class ULxCharacterDataTransferComponent;
-class ULxCharacterEffectComponent;
-class ULxCharacterEffectProcessModule;
-class ULxCharacterEffectCacheModule;
-class ULxCharacterEffectTransferModule;
-class ULxCharacterEquipmentModule;
-class ULxCharacterLifecycleComponent;
-class ULxCharacterProfessionModule;
-class ULxCharacterTestComponent;
-class ULxCharacterBehaviorControlComponent;
-class ULxCharacterLocomotionComponent;
-class ULxCharacterStateComponent;
-class ULxCharacterSpecialAttributeComponent;
-class ULxSkillBackpackModule;
-class ULxSkillCastModule;
+class ULxCharacterDataTransactionComponent;
+class ULxCharacterDataManagementComponent;
+class ULxCharacterItemManagementComponent;
+class ULxCharacterCombatManagementComponent;
+
 
 /** 角色状态变化事件。 */
 /** 角色命名数据表行，用于通过单位命名标签查询角色显示名称。 */
@@ -61,7 +46,7 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnCharacterStateChange, const ELxCharacterS
 
 /**
  * 角色基础类。
- * 负责持有角色移动、属性、背包、装备、Buff、效果处理、效果传递和数据中转等核心组件。
+ * 持有角色数据事务接口，以及数据、物品、战斗、运动管理和移动控制组件。
  */
 UCLASS(Blueprintable, DisplayName="基础角色")
 class LXARPG_API ALxBaseCharacter : public ACharacter
@@ -85,6 +70,10 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="角色|交互", meta=(DisplayName="切换角色交互树"))
 	bool SetCharacterInteractionTree(ULxInteractionTreeAsset* Tree);
 
+	/** 是否正在按玩家距离休眠，供全局寻路和蓝图查询。 */
+	UFUNCTION(BlueprintPure, Category="角色|NPC", DisplayName="是否处于NPC距离休眠")
+	bool IsSceneNpcDormant() const { return bSceneNpcDormant; }
+
 	/** 设置角色当前状态。 */
 	virtual void SetCharacterState(const ELxCharacterState InState);
 
@@ -100,6 +89,10 @@ public:
 	/** 角色状态变化事件。 */
 	FOnCharacterStateChange OnCharacterStateChange;
 
+	/** 通过角色数据事务接口查询功能，不向调用方返回组件对象。 */
+	UFUNCTION(BlueprintPure, Category="角色|数据事务", meta=(DisplayName="是否具有角色功能"))
+	bool HasCharacterFeature(UPARAM(DisplayName="角色功能") ELxCharacterFeature Feature) const;
+
 protected:
 	/** 角色进入游戏时触发。 */
 	virtual void BeginPlay() override;
@@ -108,11 +101,27 @@ protected:
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
+	/** 本角色默认的数据事务接口。 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="组件|角色事务", meta=(AllowPrivateAccess="true", DisplayName="角色数据事务接口"))
+	TObjectPtr<ULxCharacterDataTransactionComponent> DataTransactionComponent;
+
+	/** 向本角色事务接口注册数据管理功能。 */
+	UPROPERTY()
+	TObjectPtr<ULxCharacterDataManagementComponent> DataManagementComponent;
+
+	/** 向本角色事务接口注册物品管理功能。 */
+	UPROPERTY()
+	TObjectPtr<ULxCharacterItemManagementComponent> ItemManagementComponent;
+
+	/** 角色战斗管理入口。 */
+	UPROPERTY()
+	TObjectPtr<ULxCharacterCombatManagementComponent> CombatManagementComponent;
+
 	friend class ALxSceneNpcManager;
 
 	/** 同步场景 NPC 的休眠状态并保存被接管的显示设置。 */
 	void SetSceneNpcDormant(bool bDormant);
-	/** 在各端暂停或恢复休眠 NPC 的角色与主网格更新。 */
+	/** 在各端暂停或恢复角色、运动、动画及名牌更新。 */
 	UFUNCTION()
 	void ApplySceneNpcDormancy();
 	/** 当前负责此 NPC 的场景管理器，仅在服务端使用。 */
@@ -126,8 +135,12 @@ private:
 	bool bSceneNpcWasHidden = false;
 	/** 休眠前的角色更新设置。 */
 	bool bSceneNpcWasTicking = false;
-	/** 休眠前的主网格更新设置。 */
-	bool bSceneNpcMeshWasTicking = false;
+	/** 只记录距离管理实际停止的组件，唤醒时不打开原本禁用的更新。 */
+	TArray<TWeakObjectPtr<UActorComponent>> DormantTicks;
+	/** 休眠前可播放动画的身体及独立服装。 */
+	TArray<TWeakObjectPtr<USkeletalMeshComponent>> DormantAnimations;
+	/** 休眠前正在生成局部导航的调用器。 */
+	TArray<TWeakObjectPtr<UNavigationInvokerComponent>> DormantInvokers;
 
 	/** 复用现有蓝图初始化的名称内容，由父类组件统一渲染。 */
 	void InitializeNpcNameplate();
@@ -141,82 +154,10 @@ public:
 	UWidgetComponent* GetNpcNameplate() const;
 
 public:
-	/** 获取统一管理移动、跳跃、朝向和即时状态的角色行为控制组件。 */
-	UFUNCTION(BlueprintCallable, Category="组件|角色行为", DisplayName="获取角色行为控制组件")
-	ULxCharacterBehaviorControlComponent* GetCharacterBehaviorControlComponent() const;
-
-	/** 获取玩家与 AI 共用的角色运动组件。 */
-	UFUNCTION(BlueprintCallable, Category="组件|角色运动", DisplayName="获取角色运动组件")
-	ULxCharacterLocomotionComponent* GetCharacterLocomotionComponent() const { return m_pCharacterLocomotionComponent; }
-
-	/** 获取角色动画处理组件。 */
-	UFUNCTION(BlueprintCallable, Category="组件|角色动画", DisplayName="获取角色动画处理组件")
-	ULxCharacterAnimationProcessComponent* GetCharacterAnimationProcessComponent() const { return m_pCharacterAnimationProcessComponent; }
 
 	/** 为同骨架角色选择共享动作集，初始化时自动装配动作图。 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="角色|运动动画", meta=(DisplayName="动作集"))
 	TObjectPtr<ULxMotionSet> MotionSet;
-
-	/** 获取角色属性组件。 */
-	UFUNCTION(BlueprintCallable, Category="组件", DisplayName="获取角色属性组件")
-	ULxCharacterAttributeComponent* GetCharacterAttributeComponent() const { return m_pCharacterAttributeComponent; }
-
-	/** 获取统一角色属性组件；保留旧函数名兼容现有调用。 */
-	UFUNCTION(BlueprintCallable, Category="组件|旧版兼容", DisplayName="获取角色特殊属性组件（兼容）", meta=(DeprecatedFunction, DeprecationMessage="请改用获取角色属性组件"))
-	ULxCharacterAttributeComponent* GetCharacterSpecialAttributeComponent() const { return m_pCharacterAttributeComponent; }
-
-	/** 获取角色背包组件。 */
-	ULxCharacterBackpackModule* GetCharacterBackpackComponent() const;
-
-	/** 获取角色 Buff 组件。 */
-	ULxCharacterBuffModule* GetCharacterBuffComponent() const;
-
-	/** 获取统一持有角色内容模块的角色内容组件。 */
-	UFUNCTION(BlueprintCallable, Category="组件|角色内容", DisplayName="获取角色内容组件")
-	ULxCharacterContentComponent* GetCharacterContentComponent() const { return m_pCharacterContentComponent; }
-
-	/** 获取角色状态组件。 */
-	UFUNCTION(BlueprintCallable, Category="组件|旧版兼容", DisplayName="获取旧版角色状态组件", meta=(DeprecatedFunction, DeprecationMessage="请改用获取角色特殊属性组件"))
-	ULxCharacterStateComponent* GetCharacterStateComponent() const { return m_pCharacterStateComponent; }
-
-	/** 获取角色数据中转组件。 */
-	UFUNCTION(BlueprintCallable, Category="组件", DisplayName="获取角色数据中转组件")
-	ULxCharacterDataTransferComponent* GetCharacterDataTransferComponent() const { return m_pCharacterDataTransferComponent; }
-
-	/** 获取统一持有效果处理、缓存和传递模块的角色效果组件。 */
-	UFUNCTION(BlueprintCallable, Category="组件|角色效果", DisplayName="获取角色效果组件")
-	ULxCharacterEffectComponent* GetCharacterEffectComponent() const { return m_pCharacterEffectComponent; }
-
-	/** 获取角色效果处理模块；保留旧函数名以兼容现有调用。 */
-	UFUNCTION(BlueprintCallable, Category="组件|角色效果", DisplayName="获取角色效果处理模块")
-	ULxCharacterEffectProcessModule* GetCharacterEffectProcessComponent() const;
-
-	/** 获取角色效果缓存模块；保留旧函数名以兼容现有调用。 */
-	UFUNCTION(BlueprintCallable, Category="组件|角色效果", DisplayName="获取角色效果缓存模块")
-	ULxCharacterEffectCacheModule* GetCharacterEffectCacheComponent() const;
-
-	/** 获取角色效果传递模块；保留旧函数名以兼容现有调用。 */
-	UFUNCTION(BlueprintCallable, Category="组件|角色效果", DisplayName="获取角色效果传递模块")
-	ULxCharacterEffectTransferModule* GetCharacterEffectTransferComponent() const;
-
-	/** 获取角色生命周期组件。 */
-	UFUNCTION(BlueprintCallable, Category="组件|旧版兼容", DisplayName="获取旧版角色生命周期组件", meta=(DeprecatedFunction, DeprecationMessage="请改用获取角色特殊属性组件"))
-	ULxCharacterLifecycleComponent* GetCharacterLifecycleComponent() const { return m_pCharacterLifecycleComponent; }
-
-	/** 获取角色装备组件。 */
-	ULxCharacterEquipmentModule* GetCharacterEquipmentComponent() const;
-
-	/** 获取统一持有技能释放和近身战斗模块的角色战斗组件。 */
-	UFUNCTION(BlueprintCallable, Category="组件|角色战斗", DisplayName="获取角色战斗组件")
-	ULxCharacterCombatComponent* GetCharacterCombatComponent() const { return m_pCharacterCombatComponent; }
-
-	/** 获取技能释放模块；保留旧函数名兼容现有调用。 */
-	UFUNCTION(BlueprintCallable, Category="组件|角色战斗", DisplayName="获取技能释放模块")
-	ULxSkillCastModule* GetSkillCastComponent() const;
-
-	/** 获取角色近身战斗模块；保留旧函数名兼容现有调用。 */
-	UFUNCTION(BlueprintCallable, Category="组件|角色战斗", DisplayName="获取角色近身战斗模块")
-	ULxCharacterCloseCombatModule* GetCharacterCloseCombatComponent() const;
 
 	/** 获取当前主手武器的技能释放点；未配置武器实体时使用角色锚点。 */
 	UFUNCTION(BlueprintPure, Category="角色|锚点", DisplayName="获取技能释放锚点")
@@ -229,16 +170,6 @@ public:
 	/** 获取当前技能释放锚点的世界变换。 */
 	UFUNCTION(BlueprintPure, Category="角色|锚点", DisplayName="获取技能释放锚点变换")
 	FTransform GetSkillReleaseAnchorTransform() const;
-
-	/** 获取角色技能背包组件。 */
-	ULxSkillBackpackModule* GetSkillBackpackComponent() const;
-
-	/** 获取角色职业组件。 */
-	ULxCharacterProfessionModule* GetCharacterProfessionComponent() const;
-
-	/** 获取角色测试组件。 */
-	UFUNCTION(BlueprintCallable, Category="组件", DisplayName="获取角色测试组件")
-	ULxCharacterTestComponent* GetCharacterTestComponent() const { return m_pCharacterTestComponent; }
 
 	/** 获取角色属性配置表查询使用的唯一角色ID标签。 */
 	UFUNCTION(BlueprintPure, Category="角色配置|基础属性", DisplayName="获取角色ID标签")
@@ -262,7 +193,6 @@ public:
 	/** 获取角色初始化时自动应用的默认词条配置。 */
 	UFUNCTION(BlueprintPure, Category="角色配置|默认词条", DisplayName="获取默认词条配置")
 	const TArray<FLxEntryQuote>& GetDefaultEntryConfig() const { return DefaultEntryConfig; }
-
 
 	/** 查询角色初始化后缓存的命名文本。 */
 	UFUNCTION(BlueprintPure, Category="角色|命名", DisplayName="查询角色命名文本")
@@ -305,60 +235,6 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="角色配置|默认词条", DisplayName="默认词条配置")
 	TArray<FLxEntryQuote> DefaultEntryConfig;
 
-	/** 角色运动组件，统一管理移动、跳跃、导航、朝向、即时行为状态和动画运动信号。 */
-	UPROPERTY(BlueprintReadOnly, VisibleAnywhere, Category="组件|角色运动", DisplayName="角色运动组件")
-	TObjectPtr<ULxCharacterLocomotionComponent> m_pCharacterLocomotionComponent;
-
-	/** 角色动画处理组件，用于将运动信号转换为动画播放信号。 */
-	UPROPERTY(BlueprintReadOnly, VisibleAnywhere, Category="组件|角色动画", DisplayName="角色动画处理组件")
-	TObjectPtr<ULxCharacterAnimationProcessComponent> m_pCharacterAnimationProcessComponent;
-
-	/** 角色属性组件，用于维护角色属性表和属性词条缓存。 */
-	UPROPERTY(BlueprintReadOnly, VisibleAnywhere, Category="组件", DisplayName="角色属性组件")
-	TObjectPtr<ULxCharacterAttributeComponent> m_pCharacterAttributeComponent;
-
-	/** 旧特殊属性组件成员名兼容别名，不会创建第二个挂载组件。 */
-	UPROPERTY(Transient)
-	TObjectPtr<ULxCharacterAttributeComponent> m_pCharacterSpecialAttributeComponent;
-
-	/** 角色内容组件，统一持有背包、装备、技能背包、Buff 和职业模块。 */
-	UPROPERTY(BlueprintReadOnly, VisibleAnywhere, Category="组件|角色内容", DisplayName="角色内容组件")
-	TObjectPtr<ULxCharacterContentComponent> m_pCharacterContentComponent;
-
-	/** 角色状态组件，用于按分类保存角色当前拥有的状态标签。 */
-	UPROPERTY(Transient, BlueprintReadOnly, Category="组件|旧版兼容", DisplayName="旧版角色状态组件")
-	TObjectPtr<ULxCharacterStateComponent> m_pCharacterStateComponent;
-
-	/** 角色数据中转组件，用于统一转发属性、背包、装备、Buff 和效果数据。 */
-	UPROPERTY(BlueprintReadOnly, VisibleAnywhere, Category="组件", DisplayName="角色数据中转组件")
-	TObjectPtr<ULxCharacterDataTransferComponent> m_pCharacterDataTransferComponent;
-
-	/** 角色效果组件，统一持有效果处理、缓存和传递模块。 */
-	UPROPERTY(BlueprintReadOnly, VisibleAnywhere, Category="组件|角色效果", DisplayName="角色效果组件")
-	TObjectPtr<ULxCharacterEffectComponent> m_pCharacterEffectComponent;
-
-	/** 旧效果处理组件成员名兼容别名，仅供已保存的蓝图组件事件绑定查找，不会创建第二个挂载组件。 */
-	UPROPERTY(Transient)
-	TObjectPtr<ULxCharacterEffectComponent> m_pCharacterEffectProcessComponent;
-
-	/** 角色生命周期组件，用于管理存活、死亡等生命周期状态。 */
-	UPROPERTY(Transient, BlueprintReadOnly, Category="组件|旧版兼容", DisplayName="旧版角色生命周期组件")
-	TObjectPtr<ULxCharacterLifecycleComponent> m_pCharacterLifecycleComponent;
-
-
-
-	/** 角色战斗组件，统一持有技能释放和近身战斗模块。 */
-	UPROPERTY(BlueprintReadOnly, VisibleAnywhere, Category="组件|角色战斗", DisplayName="角色战斗组件")
-	TObjectPtr<ULxCharacterCombatComponent> m_pCharacterCombatComponent;
-
-	/** 旧技能释放组件成员名兼容别名，不会创建第二个挂载组件。 */
-	UPROPERTY(Transient)
-	TObjectPtr<ULxCharacterCombatComponent> m_pSkillCastComponent;
-
-	/** 旧近身战斗组件成员名兼容别名，不会创建第二个挂载组件。 */
-	UPROPERTY(Transient)
-	TObjectPtr<ULxCharacterCombatComponent> m_pCharacterCloseCombatComponent;
-
 	/** 技能单元创建和持续更新时使用的释放点，可在角色蓝图视口中调整。 */
 	UPROPERTY(BlueprintReadOnly, VisibleAnywhere, Category="组件|角色锚点", DisplayName="技能释放锚点")
 	TObjectPtr<ULxCharacterAnchorPointComponent> m_pSkillReleaseAnchorPoint;
@@ -366,10 +242,6 @@ protected:
 	/** 光环效果单元固定依附的角色点位，可在角色蓝图视口中调整。 */
 	UPROPERTY(BlueprintReadOnly, VisibleAnywhere, Category="组件|角色锚点", DisplayName="光环效果锚点")
 	TObjectPtr<ULxCharacterAnchorPointComponent> m_pAuraEffectAnchorPoint;
-
-	/** 角色测试组件，用于集中提供物品、技能、职业等测试接口。 */
-	UPROPERTY(BlueprintReadOnly, VisibleAnywhere, Category="组件", DisplayName="角色测试组件")
-	TObjectPtr<ULxCharacterTestComponent> m_pCharacterTestComponent;
 
 	/** 角色当前状态。 */
 	UPROPERTY(BlueprintReadOnly, EditAnywhere, ReplicatedUsing=OnRep_CharacterState, Category="角色|状态", DisplayName="当前角色状态")

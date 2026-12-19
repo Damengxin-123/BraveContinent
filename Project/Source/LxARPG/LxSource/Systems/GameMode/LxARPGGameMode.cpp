@@ -2,6 +2,9 @@
 
 
 #include "LxARPGGameMode.h"
+#if !UE_BUILD_SHIPPING
+#include "LxARPG/Development/LxSceneTest.h"
+#endif
 #include "LxARPG/LxSource/Systems/DedicatedAccounts/LxDedicatedAccounts.h"
 #include "LxARPG/LxSource/Systems/MainMenu/LxMainMenuSettings.h"
 #include "HAL/PlatformMisc.h"
@@ -52,8 +55,12 @@ void ALxARPGGameMode::InitGame(const FString& MapName, const FString& Options, F
 		}
 	}
 	ULxMainMenuSubsystem* Menu = GetGameInstance() ? GetGameInstance()->GetSubsystem<ULxMainMenuSubsystem>() : nullptr;
-	bShowingMainMenu = GetNetMode() != NM_DedicatedServer && Menu && !Menu->HasSession();
-	if (bShowingMainMenu)
+	const bool bFreshStart = Menu && !Menu->HasSession();
+#if !UE_BUILD_SHIPPING
+	bSceneTest = bFreshStart && GetNetMode() == NM_Standalone && LxSceneTest::IsEnabled(GetWorld());
+#endif
+	bShowingMainMenu = GetNetMode() != NM_DedicatedServer && bFreshStart && !bSceneTest;
+	if (bShowingMainMenu || bSceneTest)
 	{
 		if (ULxGameInstanceSubsystem* Global = ULxGameInstanceSubsystem::GetInstance(GetWorld()))
 		{
@@ -111,6 +118,15 @@ void ALxARPGGameMode::StartPlay()
 		return;
 	}
 	Super::StartPlay();
+#if !UE_BUILD_SHIPPING
+	if (bSceneTest)
+	{
+		// 等控制器完成输入初始化后，统一从重生入口启动离线角色。
+		bSessionSpawnAllowed = true;
+		if (APlayerController* Controller = GetWorld()->GetFirstPlayerController())
+			RestartPlayer(Controller);
+	}
+#endif
 }
 
 void ALxARPGGameMode::Tick(float DeltaSeconds)
@@ -207,10 +223,16 @@ void ALxARPGGameMode::RestartPlayer(AController* NewPlayer)
     if (const auto* Connection = Player ? Player->FindComponentByClass<ULxLANPlayerComponent>() : nullptr; Connection && Connection->IsDeparting()) return;
 	if (Player && !LxWorldSave::IsHostController(NewPlayer) && !Player->GetSessionCharacterIndex().IsValid()) return;
 	ULxMainMenuSubsystem* Menu = GetGameInstance() ? GetGameInstance()->GetSubsystem<ULxMainMenuSubsystem>() : nullptr;
-	if ((Menu && Menu->HasSession()) || (Player && Player->GetSessionCharacterIndex().IsValid()))
+	if (bSceneTest || (Menu && Menu->HasSession()) || (Player && Player->GetSessionCharacterIndex().IsValid()))
 	{
 		if (!NewPlayer || (Menu && Menu->IsEnteringGame() && !bSessionSpawnAllowed) || NewPlayer->GetPawn()) return;
-		if (APawn* Pawn = SpawnPlayerCharacter(NewPlayer)) NewPlayer->Possess(Pawn);
+		if (APawn* Pawn = SpawnPlayerCharacter(NewPlayer))
+		{
+			NewPlayer->Possess(Pawn);
+#if !UE_BUILD_SHIPPING
+			if (bSceneTest) LxSceneTest::StartControl(CastChecked<ALxPlayerController>(NewPlayer), Pawn);
+#endif
+		}
 		return;
 	}
 	Super::RestartPlayer(NewPlayer);
@@ -230,20 +252,29 @@ APawn* ALxARPGGameMode::SpawnPlayerCharacter(AController* NewPlayer)
     auto* Connection = PlayerController ? PlayerController->FindComponentByClass<ULxLANPlayerComponent>() : nullptr;
     if (Connection && Connection->IsDeparting()) return nullptr;
     if (GetNetMode() == NM_DedicatedServer && (!Connection || !Connection->GetUploadedRecord())) return nullptr;
-	FLxCharacterSaveRecord GuestRecord; FString Error;
+	FLxCharacterSaveRecord TemporaryRecord; FString Error;
 	const FLxCharacterSaveRecord* Session = bHost && Menu ? Menu->GetSessionRecord() : nullptr;
+#if !UE_BUILD_SHIPPING
+	if (bSceneTest)
+	{
+		if (!bSessionSpawnAllowed || !LxSceneTest::PrepareCharacter(PlayerController, Menu, SpawnClass, TemporaryRecord))
+			return nullptr;
+		Session = &TemporaryRecord;
+	}
+	else
+#endif
 	if (!bHost && PlayerController)
 	{
         const auto* Uploaded = Connection ? Connection->GetUploadedRecord() : nullptr;
         if (const auto* LAN = GetGameInstance()->GetSubsystem<ULxLANSubsystem>(); LAN && LAN->IsHosting() && !Uploaded) return nullptr;
-        if (Uploaded) GuestRecord = *Uploaded;
+        if (Uploaded) TemporaryRecord = *Uploaded;
         else
         {
             if (!PlayerController->GetSessionCharacterIndex().IsValid()
-                || !LxCharacterRace::CreateCharacterRecord(PlayerController->GetSessionCharacterConfigID(), GuestRecord, Error)) return nullptr;
-            GuestRecord.CharacterIndex = PlayerController->GetSessionCharacterIndex();
+                || !LxCharacterRace::CreateCharacterRecord(PlayerController->GetSessionCharacterConfigID(), TemporaryRecord, Error)) return nullptr;
+            TemporaryRecord.CharacterIndex = PlayerController->GetSessionCharacterIndex();
         }
-        Session = &GuestRecord;
+        Session = &TemporaryRecord;
 	}
 	if (Session)
 	{

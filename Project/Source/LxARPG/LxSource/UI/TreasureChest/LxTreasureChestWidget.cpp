@@ -1,4 +1,5 @@
 #include "LxTreasureChestWidget.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "Components/TextBlock.h"
 #include "Components/TileView.h"
@@ -16,7 +17,6 @@
 #include "LxARPG/LxSource/UI/Manager/LxUIManager.h"
 #include "LxARPG/LxSource/UI/MainMenu/LxConfirmDialogWidget.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ConstData/LxItemConstData.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterBackpackComponent.h"
 #include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
 #include "LxARPG/LxSource/Player/Controllers/LxPlayerController.h"
 #include "UObject/ConstructorHelpers.h"
@@ -106,6 +106,7 @@ void ULxTreasureChestWidget::NativeTick(const FGeometry& Geometry, float DeltaSe
 {
 	Super::NativeTick(Geometry, DeltaSeconds);
 	if (bShowingSearch) RefreshChestHeight();
+	if (auto* Manager = GetOwningUIManager()) Manager->FitContainerBesideBackpack(this, Geometry.GetLocalSize());
 }
 
 void ULxTreasureChestWidget::SetPlayerInteractionComponent(ULxPlayerInteractionModule* InPlayerInteractionComponent)
@@ -141,6 +142,7 @@ void ULxTreasureChestWidget::SetTreasureChestComponent(ULxTreasureChestInteracti
 	UnbindTreasureChestComponent();
 	TreasureChestComponent = InTreasureChestComponent;
 	LastRevealedSlots = TreasureChestComponent ? TreasureChestComponent->GetRevealedSlotCount() : 0;
+	bChestProgressPending = bChestCompletionPending = false;
 	BindTreasureChestComponent();
 	RefreshTreasureChestItemList();
 	RefreshChestPhase();
@@ -150,6 +152,11 @@ void ULxTreasureChestWidget::SetTreasureChestComponent(ULxTreasureChestInteracti
 		OnTreasureChestClosed();
 		RefreshTreasureChestPresentation();
 	}
+}
+
+float ULxTreasureChestWidget::GetCurrentSearchProgress() const
+{
+	return TreasureChestComponent ? TreasureChestComponent->GetSearchProgress() : -1.f;
 }
 
 void ULxTreasureChestWidget::EndChestSession()
@@ -236,7 +243,7 @@ void ULxTreasureChestWidget::HandleUnlockResponse(bool bConfirmed)
 	ALxPlayerController* Controller = GetOwningPlayer<ALxPlayerController>();
 	if (!TreasureChestComponent || !Controller || !TreasureChestComponent->GetOwner()) return;
 	const ALxPlayerCharacter* Character = PlayerInteractionComponent ? PlayerInteractionComponent->GetPlayerCharacter() : nullptr;
-	const ULxCharacterBackpackModule* Backpack = Character ? Character->GetCharacterBackpackComponent() : nullptr;
+	const ULxCharacterDataTransactionComponent* Backpack = Character ? Character->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 	if (TreasureChestComponent->NeedsUnlock()
 		&& (!Backpack || !Backpack->CheckHaveItemList({FLxItemQuote(TreasureChestComponent->GetRequiredKey(), 1)})))
 	{
@@ -345,6 +352,7 @@ void ULxTreasureChestWidget::RefreshTreasureChestPresentation()
 void ULxTreasureChestWidget::ShowTreasureChestInteraction()
 {
 	SetVisibility(ESlateVisibility::Visible);
+	if (auto* Manager = GetOwningUIManager()) Manager->OpenContainerWithBackpack(this);
 	SetMouseCursorVisible(true);
 }
 
@@ -460,10 +468,7 @@ void ULxTreasureChestWidget::RefreshTreasureChestItemList()
 
 void ULxTreasureChestWidget::PublishTreasureChestItemList()
 {
-	OnTreasureChestItemListUpdated(GetTreasureChestItemUIDataList());
-	// 旧蓝图回调可能切换或关闭交互，原生网格应在回调后读取当前槽位，避免重新显示旧宝箱。
-	if (ChestItemList) ChestItemList->SetListItems(GetTreasureChestItemUIDataList());
-	RefreshTreasureChestPresentation();
+	RequestUIRefresh();
 }
 
 void ULxTreasureChestWidget::HandleInteractionOptionActivated(const FLxInteractionOption& Option, ELxInteractionActionType InteractionType)
@@ -490,32 +495,22 @@ void ULxTreasureChestWidget::HandleTreasureChestSlotListChanged(const TArray<ULx
 	}
 
     bHasDisplayedItems |= GetRemainingItemEntryCount() > 0;
-	PublishTreasureChestItemList();
-	RefreshChestPhase();
 	if (TreasureChestComponent)
 	{
-		const int32 CurrentRevealedSlots = TreasureChestComponent->GetRevealedSlotCount();
-		const int32 PreviouslyRevealedSlots = LastRevealedSlots;
-		LastRevealedSlots = CurrentRevealedSlots;
-		for (int32 Index = PreviouslyRevealedSlots; Index < CurrentRevealedSlots; ++Index)
-		{
-			ULxItemSlotData* ItemSlot = TreasureChestItemSlotList.IsValidIndex(Index) ? TreasureChestItemSlotList[Index].Get() : nullptr;
-			if (!ItemSlot || !ItemSlot->IsValid()) continue;
-			const ELxItemRarityType Rarity = ItemSlot->GetItem()->ItemRarity();
-			if (GetOwningPlayer()) TreasureChestComponent->PlaySearchSound(Rarity, this);
-			OnChestItemRevealed(Index, Rarity);
-			if (!TreasureChestComponent) return;
-		}
-		OnChestSearchProgress(CurrentRevealedSlots, TreasureChestComponent->GetChestSlotCount());
+		RevealedSlotsSnapshot = TreasureChestComponent->GetRevealedSlotCount();
+		ChestSlotCountSnapshot = TreasureChestComponent->GetChestSlotCount();
+		bChestProgressPending = true;
 	}
-    QueueCloseIfEmptied();
+	RefreshChestPhase();
+	PublishTreasureChestItemList();
+	QueueCloseIfEmptied();
 }
 
 void ULxTreasureChestWidget::HandleTreasureChestCompleted()
 {
-	OnTreasureChestCompleted();
-	RefreshTreasureChestPresentation();
-    QueueCloseIfEmptied();
+	bChestCompletionPending = true;
+	RequestUIRefresh();
+	QueueCloseIfEmptied();
 }
 
 void ULxTreasureChestWidget::HandleReplicatedChestState(ELxInteractionDataState State)
@@ -540,4 +535,36 @@ void ULxTreasureChestWidget::QueueCloseIfEmptied()
             CloseUIDisplay();
         }
     }));
+}
+
+void ULxTreasureChestWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	OnTreasureChestItemListUpdated(GetTreasureChestItemUIDataList());
+	// 旧蓝图回调可能切换或关闭交互，原生网格应在回调后读取当前槽位，避免重新显示旧宝箱。
+	if (ChestItemList) ChestItemList->SetListItems(GetTreasureChestItemUIDataList());
+	RefreshTreasureChestPresentation();
+
+	if (bChestProgressPending && TreasureChestComponent)
+	{
+		bChestProgressPending = false;
+		const int32 PreviouslyRevealed = LastRevealedSlots;
+		const int32 Revealed = RevealedSlotsSnapshot;
+		LastRevealedSlots = Revealed;
+		for (int32 Index = PreviouslyRevealed; Index < Revealed; ++Index)
+		{
+			ULxItemSlotData* SlotData = TreasureChestItemSlotList.IsValidIndex(Index) ? TreasureChestItemSlotList[Index].Get() : nullptr;
+			if (!SlotData || !SlotData->IsValid()) continue;
+			const ELxItemRarityType Rarity = SlotData->GetItem()->ItemRarity();
+			if (GetOwningPlayer()) TreasureChestComponent->PlaySearchSound(Rarity, this);
+			OnChestItemRevealed(Index, Rarity);
+			if (!TreasureChestComponent) return;
+		}
+		OnChestSearchProgress(Revealed, ChestSlotCountSnapshot);
+	}
+	if (bChestCompletionPending)
+	{
+		bChestCompletionPending = false;
+		OnTreasureChestCompleted();
+	}
 }

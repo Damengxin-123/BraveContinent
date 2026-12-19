@@ -5,7 +5,6 @@
 #include "LxGameSettings.generated.h"
 
 class ULxGameDataTablesManager;
-class ULxDamageCalculationFlow;
 class ULxInteractionUIManager;
 class ULxUIManager;
 class UDataTable;
@@ -48,9 +47,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, config, Category="UI|管理器类型", DisplayName="交互UI管理器类型")
 	TSubclassOf<ULxInteractionUIManager> InteractionUIManagerClass;
 
-	/** 全局伤害计算流程类型，所有角色伤害组件都会按该类型创建自己的运行时流程实例。 */
+	/** 角色没有单独指定流程时使用的事务伤害蓝图。 */
 	UPROPERTY(EditDefaultsOnly, config, Category="战斗|伤害计算", DisplayName="伤害计算流程类型")
-	TSubclassOf<ULxDamageCalculationFlow> DamageCalculationFlowClass;
+	TSoftClassPtr<class ULxManagedDamageCalculationFlow> ManagedDamageFlowClass;
 
 	/** 角色基础属性配置表，行结构使用 FLxCharacterBaseAttributeConfig。 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, config, Category="数据|角色", DisplayName="角色基础属性表",

@@ -9,7 +9,6 @@
 
 class UInputAction;
 class UInputMappingContext;
-class APlayerController;
 class UEnhancedInputComponent;
 class ULxPlayerSettingsSubsystem;
 

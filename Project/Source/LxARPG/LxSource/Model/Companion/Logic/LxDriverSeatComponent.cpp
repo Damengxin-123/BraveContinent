@@ -1,4 +1,5 @@
 #include "LxDriverSeatComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxCompanionComponent.h"
 
 #include "Components/CapsuleComponent.h"
@@ -6,11 +7,9 @@
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
-#include "LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
 #include "LxSource/Model/PlayerControl/Logic/LxPlayerInteractionProbeComponent.h"
 #include "LxSource/Player/Characters/LxAICharacter.h"
 #include "LxSource/Player/Characters/LxPlayerCharacter.h"
-#include "LxSource/World/InteractionObjects/LxRestComponent.h"
 #include "Net/UnrealNetwork.h"
 
 ULxDriverSeatComponent::ULxDriverSeatComponent()
@@ -54,7 +53,7 @@ bool ULxDriverSeatComponent::IsUsable() const
 	if (auto* Pawn = Cast<APawn>(Target); Pawn && (Pawn->IsPlayerControlled() || Cast<APlayerController>(Pawn->GetController()))) return false;
 	if (auto* Character = Cast<ALxBaseCharacter>(Target))
 	{
-		if (auto* Attributes = Character->GetCharacterAttributeComponent(); Attributes && !Attributes->IsCharacterAlive()) return false;
+		if (auto* Attributes = Character->FindComponentByClass<ULxCharacterDataTransactionComponent>(); Attributes && !Attributes->IsCharacterAlive()) return false;
 		// 部分 AI 等行为树处理死亡，此时先解除驾驶，树才能继续执行。
 		if (auto* AI = Cast<ALxAICharacter>(Target); AI && AI->GetCurrentHealthRatio() <= 0.00f) return false;
 	}
@@ -66,9 +65,10 @@ bool ULxDriverSeatComponent::CanDrive(ACharacter* Rider) const
 	const auto* Player = Cast<ALxPlayerCharacter>(Rider);
 	if (!IsValid(Player) || !Cast<APlayerController>(Player->GetController()) || Driver || !IsUsable()
 		|| Player->GetWorld() != GetWorld() || GetOwner() == Player || GetOwner()->IsAttachedTo(Player)
-		|| Player->GetAttachParentActor() || Player->GetCompanionComponent()->IsDriving()
-		|| Player->GetRestComponent()->IsResting() || !Player->GetCharacterMovement()->IsMovingOnGround()
-		|| !Player->GetCharacterAttributeComponent()->IsCharacterAlive()) return false;
+		|| Player->GetAttachParentActor() || Player->GetCompanionComponent()->IsDriving()) return false;
+	const auto* Transaction = Player->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+	if (!Transaction || Transaction->IsResting() || !Player->GetCharacterMovement()->IsMovingOnGround()
+		|| !Transaction->IsCharacterAlive()) return false;
 	// 入队期间仅队长可以驾驶，离队的可招募队友也不会被直接接管。
 	if (const auto* Ally = Cast<ALxAICharacter>(GetOwner()); Ally &&
 		(Ally->GetPartyLeader() || Ally->IsSummonedCompanion() || Ally->bRecruitable) && Ally->GetPartyLeader() != Player) return false;

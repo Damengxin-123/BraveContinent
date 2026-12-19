@@ -21,6 +21,13 @@ public:
 	void OpenDialog(FText Title, FText Message, FText ConfirmLabel);
 	/** 打开只有一个操作按钮的窗口，等待宿主处理完成后关闭。 */
 	void OpenRequiredDialog(FText Title, FText Message, FText ConfirmLabel);
+    /** 显示任务结果并在确认后自行释放。 */
+    void OpenQuestNotice(const FText& Title, const FText& Message);
+private:
+    /** 结束单按钮任务提示。 */
+    UFUNCTION()
+    void DismissQuestNotice(bool bConfirmed);
+public:
 
 	/** 更新窗口提示，并设置操作按钮是否可用。 */
 	void SetDialogStatus(const FText& Message, bool bConfirmEnabled);

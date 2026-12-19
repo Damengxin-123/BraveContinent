@@ -14,3 +14,23 @@ UObject* ULxProfessionTreeAssetFactory::FactoryCreateNew(UClass* Class, UObject*
 	Asset->EditorGraph->Schema = ULxProfessionTreeEdGraphSchema::StaticClass();
 	return Asset;
 }
+
+ULxProfessionTreeDefinition* ULxProfessionTreeAssetFactory::AddDefinition(ULxProfessionTreeAsset* Asset,
+	FGameplayTag Id, const FText& Name, const FText& Description, ELxProfessionTreeCategory Category,
+	const TArray<FLxProfessionLevelEffectConfig>& Levels)
+{
+	if (!Asset || !Id.IsValid() || Name.IsEmpty() || Levels.IsEmpty()) return nullptr;
+	for (ULxProfessionTreeDefinition* Definition : Asset->Professions)
+		if (Definition && Definition->ProfessionID == Id) return Definition;
+	Asset->Modify();
+	auto* Definition = NewObject<ULxProfessionTreeDefinition>(Asset, NAME_None, RF_Transactional);
+	Definition->ProfessionID = Id;
+	Definition->DisplayName = Name;
+	Definition->Description = Description;
+	Definition->ProfessionCategory = Category;
+	Definition->Levels = Levels;
+	Definition->RefreshLevelExperience();
+	Asset->Professions.Add(Definition);
+	Asset->MarkPackageDirty();
+	return Definition;
+}

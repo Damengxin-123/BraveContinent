@@ -1,6 +1,9 @@
 #include "LxAccountSyncSubsystem.h"
 
 #include "HttpModule.h"
+#include "LxARPG/LxSource/Systems/LxGameInstanceSubsystem.h"
+#include "LxARPG/LxSource/Systems/WorldInfo/LxWorldInfoManager.h"
+#include "LxARPG/LxSource/Systems/SaveSystem/LxSaveManager.h"
 #include "Interfaces/IHttpResponse.h"
 #include "LxMainMenuSettings.h"
 #include "Dom/JsonObject.h"
@@ -182,6 +185,7 @@ void ULxAccountSyncSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 bool ULxAccountSyncSubsystem::TickHeartbeat(float)
 {
 	if (Token.IsEmpty()) return true;
+	TickEnvironment();
 	const double Now = FPlatformTime::Seconds();
 	if (bOnline && Now - LastHeartbeatAt >= 30.00)
 	{
@@ -392,6 +396,93 @@ bool ULxAccountSyncSubsystem::PrepareHostWorldSave(const FGuid& WorldID, const F
 	}
 	HostWorldSave = MoveTemp(Host);
 	return true;
+}
+
+FHttpRequestPtr ULxAccountSyncSubsystem::EnvironmentRequest(const FGuid& WorldID, const FString& Verb) const
+{
+	const FString Address = GetServerAddress();
+	if (!WorldID.IsValid() || Token.IsEmpty() || Address.IsEmpty()) return nullptr;
+	auto Request = FHttpModule::Get().CreateRequest();
+	Request->SetURL(Address + TEXT("/v1/worlds/") + WorldID.ToString(EGuidFormats::Digits) + TEXT("/environment"));
+	Request->SetVerb(Verb);
+	Request->SetHeader(TEXT("Authorization"), TEXT("Bearer ") + Token);
+	Request->SetTimeout(4.00f);
+	return Request;
+}
+
+bool ULxAccountSyncSubsystem::OpenWorldEnvironment(const FGuid& WorldID, ULxGameSaveData& Data)
+{
+	auto Request = EnvironmentRequest(WorldID,TEXT("GET"));
+	if (!Request) return false;
+	Request->ProcessRequestUntilComplete();
+	const auto Reply = Request->GetResponse();
+	if (!Reply || Reply->GetResponseCode()!=200 || !IsRevision(Reply->GetHeader(TEXT("ETag")))) return false;
+	const FString Base = Reply->GetHeader(TEXT("ETag"));
+	if (Base != TEXT("\"0\""))
+	{
+		TSharedPtr<FJsonObject> Body;
+		const TSharedPtr<FJsonObject>* Time = nullptr;
+		FLxWorldTimeSaveData Restored;
+		if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Reply->GetContentAsString()),Body)
+			|| !Body || !Body->TryGetObjectField(TEXT("time"),Time)
+			|| !FJsonObjectConverter::JsonObjectToUStruct((*Time).ToSharedRef(),FLxWorldTimeSaveData::StaticStruct(),&Restored)
+			|| !Restored.IsValid()) return false;
+		Data.WorldTime = Restored;
+		LxWeather::Evaluate(Restored.WeatherSeed, Restored.WeatherStart, Restored.TotalGameSeconds, Data.WeatherFronts);
+	}
+	EnvironmentWorld = WorldID;
+	EnvironmentRevision = Base;
+	EnvironmentWriter = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	EnvironmentSequence = 0;
+	NextEnvironmentAt = FPlatformTime::Seconds()+30.00;
+	QueuedEnvironment.Reset();
+	return true;
+}
+
+bool ULxAccountSyncSubsystem::SubmitWorldEnvironment(const FGuid& WorldID, const FLxWorldTimeSaveData& Time, bool bFinal)
+{
+	if (!WorldID.IsValid() || WorldID!=EnvironmentWorld || !Time.IsValid()) return false;
+	auto Request = EnvironmentRequest(WorldID,TEXT("PUT"));
+	if (!Request) return false;
+	auto Body = MakeShared<FJsonObject>();
+	Body->SetStringField(TEXT("writer"),EnvironmentWriter);
+	Body->SetNumberField(TEXT("sequence"),++EnvironmentSequence);
+	Body->SetObjectField(TEXT("time"),FJsonObjectConverter::UStructToJsonObject(Time));
+	TArray<FLxWeatherFront> Active;
+	LxWeather::Evaluate(Time.WeatherSeed,Time.WeatherStart,Time.TotalGameSeconds,Active);
+	TArray<TSharedPtr<FJsonValue>> Fronts;
+	for (const auto& Front : Active)
+		Fronts.Add(MakeShared<FJsonValueObject>(FJsonObjectConverter::UStructToJsonObject(Front)));
+	Body->SetArrayField(TEXT("fronts"),MoveTemp(Fronts));
+	Request->SetHeader(TEXT("Content-Type"),TEXT("application/json"));
+	Request->SetHeader(TEXT("If-Match"),EnvironmentRevision);
+	Request->SetContentAsString(EncodeFriendObject(Body));
+	if (!bFinal) { QueuedEnvironment = Request; return true; }
+	QueuedEnvironment.Reset();
+	Request->ProcessRequestUntilComplete();
+	return Request->GetResponse() && Request->GetResponse()->GetResponseCode()==200;
+}
+
+void ULxAccountSyncSubsystem::TickEnvironment()
+{
+	if (QueuedEnvironment)
+	{
+		auto Request = MoveTemp(QueuedEnvironment);
+		Request->OnProcessRequestComplete().BindWeakLambda(this, [this](FHttpRequestPtr, FHttpResponsePtr Reply, bool bConnected)
+		{
+			if (!bConnected || !Reply || Reply->GetResponseCode()!=200)
+				UE_LOG(LogTemp, Warning, TEXT("房主地图周期环境快照未获得服务端确认。"));
+		});
+		Request->ProcessRequest();
+		return;
+	}
+	if (!EnvironmentWorld.IsValid() || FPlatformTime::Seconds()<NextEnvironmentAt) return;
+	const auto* Global = GetGameInstance()->GetSubsystem<ULxGameInstanceSubsystem>();
+	const auto* Save = Global ? Global->GetSaveManager() : nullptr;
+	if (!Save || Save->IsReadOnly() || !Save->GetSaveData() || !GetWorld() || GetWorld()->GetNetMode()==NM_Client
+		|| Save->GetSaveData()->WorldState.WorldID!=EnvironmentWorld || !Global->GetWorldInfoManager()) return;
+	NextEnvironmentAt = FPlatformTime::Seconds()+30.00;
+	SubmitWorldEnvironment(EnvironmentWorld,Global->GetWorldInfoManager()->GetWorldTime(),false);
 }
 
 void ULxAccountSyncSubsystem::ClearHostWorldSave() { HostWorldSave.Reset(); }

@@ -1,13 +1,9 @@
 #include "LxAIBehaviorTreeExecutor.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "NavigationSystem.h"
 #include "Components/CapsuleComponent.h"
-#include "LxARPG/LxSource/Model/BehaviorControl/LxCharacterBehaviorControlComponent.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Skill/LxSkillItem.h"
-#include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkillBackpackComponent.h"
-#include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkillCastComponent.h"
-#include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
-#include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterLifecycleAttributeObject.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
 #include "LxARPG/LxSource/Player/Characters/LxAICharacter.h"
 #include "LxARPG/LxSource/Systems/LxGameInstanceSubsystem.h"
@@ -45,54 +41,31 @@ bool ULxAIBehaviorTreeExecutor::TickExecution(const ULxAIBehaviorTreeAsset* InAs
 		return false;
 	}
 	if (bDeathActionCompleted) return false;
-	if (InDecision.Entry == ELxAIBehaviorEntry::CharacterDeath && !InDecision.PhaseId.IsValid())
-	{
-		if (ULxCharacterAttributeComponent* Attributes = Character->GetCharacterAttributeComponent())
-		{
-			if (ULxCharacterLifecycleAttributeObject* Lifecycle = Attributes->GetLifecycleAttributeObject()) Lifecycle->SetDeferDeathForAI(false);
-			Attributes->SetCharacterDead();
-		}
-		bDeathActionCompleted = true;
-		return false;
-	}
-	if (InDecision.Entry == ELxAIBehaviorEntry::CharacterDeath && (CurrentPhaseId != InDecision.PhaseId || InDecision.bStartNewBehavior))
-	{
-		if (!EnterPhase(InAsset, InDecision))
-		{
-			if (ULxCharacterAttributeComponent* Attributes = Character->GetCharacterAttributeComponent())
-			{
-				if (ULxCharacterLifecycleAttributeObject* Lifecycle = Attributes->GetLifecycleAttributeObject()) Lifecycle->SetDeferDeathForAI(false);
-				Attributes->SetCharacterDead();
-			}
-			bDeathActionCompleted = true;
-			return false;
-		}
-	}
 	if (InDecision.Entry == ELxAIBehaviorEntry::CharacterDeath)
 	{
-		const ULxAIBehaviorTreeNodeData* DeathAction = OrderedActions.IsValidIndex(CurrentActionIndex) ? OrderedActions[CurrentActionIndex] : nullptr;
-		if (!DeathAction || DeathAction->Action != ELxAIBehaviorAction::EnterDeath)
-			for (ULxAIBehaviorTreeNodeData* Candidate : OrderedActions)
-				if (Candidate && Candidate->Action == ELxAIBehaviorAction::EnterDeath) { DeathAction = Candidate; break; }
+		const bool bEnter = CurrentPhaseId != InDecision.PhaseId || InDecision.bStartNewBehavior;
+		const bool bReady = InDecision.PhaseId.IsValid() && (!bEnter || EnterPhase(InAsset, InDecision));
+		const ULxAIBehaviorTreeNodeData* DeathAction = nullptr;
+		if (bReady)
+		{
+			DeathAction = OrderedActions.IsValidIndex(CurrentActionIndex) ? OrderedActions[CurrentActionIndex] : nullptr;
+			if (!DeathAction || DeathAction->Action != ELxAIBehaviorAction::EnterDeath)
+				for (ULxAIBehaviorTreeNodeData* Candidate : OrderedActions)
+					if (Candidate && Candidate->Action == ELxAIBehaviorAction::EnterDeath) { DeathAction = Candidate; break; }
+		}
 		if (DeathAction)
 		{
 			ChangeLeaf(DeathAction);
 			TickLeaf(*DeathAction, InKnownEnemy, InLastKnownEnemyLocation, InDeltaSeconds);
-			bDeathActionCompleted = true;
-			if (ULxCharacterAttributeComponent* Attributes = Character->GetCharacterAttributeComponent())
-			{
-				if (ULxCharacterLifecycleAttributeObject* Lifecycle = Attributes->GetLifecycleAttributeObject()) Lifecycle->SetDeferDeathForAI(false);
-				Attributes->SetCharacterDead();
-			}
-			ChangeLeaf(nullptr);
-			return false;
 		}
-		if (ULxCharacterAttributeComponent* Attributes = Character->GetCharacterAttributeComponent())
-		{
-			if (ULxCharacterLifecycleAttributeObject* Lifecycle = Attributes->GetLifecycleAttributeObject()) Lifecycle->SetDeferDeathForAI(false);
-			Attributes->SetCharacterDead();
-		}
+		// 没有死亡阶段、进入失败或执行结束都必须释放延迟死亡，统一收尾。
 		bDeathActionCompleted = true;
+		if (auto* Transaction = Character ? Character->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr)
+		{
+			Transaction->SetDeferDeathForAI(false);
+			Transaction->SetCharacterDead();
+		}
+		if (DeathAction) ChangeLeaf(nullptr);
 		return false;
 	}
 	if (bRouteFleeCompleted && CurrentPhaseId == InDecision.PhaseId)
@@ -151,7 +124,7 @@ bool ULxAIBehaviorTreeExecutor::TickExecution(const ULxAIBehaviorTreeAsset* InAs
 void ULxAIBehaviorTreeExecutor::PauseForDriving()
 {
 	if (!Character) return;
-	auto* Behavior = Character->GetCharacterBehaviorControlComponent();
+	auto* Behavior = Character->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	if (bHasBehaviorFacingRequest) Behavior->RemoveFacingControlRequest(0.00f);
 	bHasBehaviorFacingRequest = false;
 	// 下一轮 ChangeLeaf 和 TickLeaf 会按当前节点重新设置动作和朝向。
@@ -201,7 +174,7 @@ bool ULxAIBehaviorTreeExecutor::EnterPhase(const ULxAIBehaviorTreeAsset* InAsset
 ULxAIBehaviorTreeExecutor::ELeafResult ULxAIBehaviorTreeExecutor::TickLeaf(
 	const ULxAIBehaviorTreeNodeData& InNode, AActor* InEnemy, const FVector& InEnemyLocation, const float InDeltaSeconds)
 {
-	ULxCharacterBehaviorControlComponent* Behavior = Character->GetCharacterBehaviorControlComponent();
+	ULxCharacterDataTransactionComponent* Behavior = Character->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	if (!Behavior) return ELeafResult::Failed;
 	if (Character->GetFieldEncounter().bRiftEmpowered &&
 		(InNode.Action == ELxAIBehaviorAction::PointFlee || InNode.Action == ELxAIBehaviorAction::SpawnPointFlee ||
@@ -233,7 +206,7 @@ ULxAIBehaviorTreeExecutor::ELeafResult ULxAIBehaviorTreeExecutor::TickLeaf(
 		if (InNode.WaitSeconds <= 0.0f) return ELeafResult::Running;
 		return GetWorld() && GetWorld()->GetTimeSeconds() - LeafStartTime >= InNode.WaitSeconds ? ELeafResult::Completed : ELeafResult::Running;
 	case ELxAIBehaviorAction::EnterDeath:
-		if (ULxCharacterAttributeComponent* Attributes = Character->GetCharacterAttributeComponent()) Attributes->SetCharacterDead();
+		Behavior->SetCharacterDead();
 		return ELeafResult::Completed;
 	case ELxAIBehaviorAction::PointPatrol:
 	case ELxAIBehaviorAction::PointFlee:
@@ -373,7 +346,7 @@ ULxAIBehaviorTreeExecutor::ELeafResult ULxAIBehaviorTreeExecutor::TickLeaf(
 				ChooseRouteFleeDestination(Points[RoutePointIndex], InNode.RouteFleeDeviationMeters);
 		}
 		if (Behavior->IsNavigationMoving() || Behavior->RequestMoveToLocationDirect(
-			InNode.Action == ELxAIBehaviorAction::RouteFlee ? RouteFleeDestination : Points[RoutePointIndex], DefaultAcceptanceRadius))
+			(InNode.Action == ELxAIBehaviorAction::RouteFlee ? RouteFleeDestination : Points[RoutePointIndex]) * 0.01, DefaultAcceptanceRadius * 0.01f))
 		{
 			bLoggedNavigationFailure = false;
 			return ELeafResult::Running;
@@ -389,7 +362,7 @@ ULxAIBehaviorTreeExecutor::ELeafResult ULxAIBehaviorTreeExecutor::TickLeaf(
 		if (EnemyDistance > InNode.MeleeDistanceMeters * MetersToCentimeters)
 		{
 			const float ApproachRadiusCm = InNode.MeleeDistanceMeters * MetersToCentimeters * 0.80f;
-			return Behavior->RequestMoveToActor(InEnemy, ApproachRadiusCm, false) || Behavior->IsNavigationMoving()
+			return Behavior->RequestMoveToActor(InEnemy, ApproachRadiusCm * 0.01f, false) || Behavior->IsNavigationMoving()
 				? ELeafResult::Running : ELeafResult::Failed;
 		}
 		Behavior->StopActiveMovement();
@@ -397,7 +370,7 @@ ULxAIBehaviorTreeExecutor::ELeafResult ULxAIBehaviorTreeExecutor::TickLeaf(
 	case ELxAIBehaviorAction::RangedSkill:
 		if (!IsValid(InEnemy)) return ELeafResult::Failed;
 		if (EnemyDistance > InNode.MaxDistanceMeters * MetersToCentimeters)
-			return Behavior->RequestMoveToActor(InEnemy, InNode.MaxDistanceMeters * MetersToCentimeters * 0.9f) || Behavior->IsNavigationMoving() ? ELeafResult::Running : ELeafResult::Failed;
+			return Behavior->RequestMoveToActor(InEnemy, InNode.MaxDistanceMeters * 0.9f) || Behavior->IsNavigationMoving() ? ELeafResult::Running : ELeafResult::Failed;
 		if (EnemyDistance < InNode.MinDistanceMeters * MetersToCentimeters)
 		{
 			const FVector AwayDirection = (SelfLocation - InEnemyLocation).GetSafeNormal2D();
@@ -413,7 +386,7 @@ ULxAIBehaviorTreeExecutor::ELeafResult ULxAIBehaviorTreeExecutor::TickLeaf(
 	case ELxAIBehaviorAction::Defend:
 		if (!IsValid(InEnemy)) return ELeafResult::Failed;
 		if (EnemyDistance > InNode.MaxDistanceMeters * MetersToCentimeters)
-			return Behavior->RequestMoveToActor(InEnemy, InNode.MaxDistanceMeters * MetersToCentimeters)
+			return Behavior->RequestMoveToActor(InEnemy, InNode.MaxDistanceMeters)
 				? ELeafResult::Running : ELeafResult::Failed;
 		else if (EnemyDistance < InNode.MinDistanceMeters * MetersToCentimeters)
 			return MoveToLocation(SelfLocation + (SelfLocation - InEnemyLocation).GetSafeNormal2D() * InNode.MinDistanceMeters * MetersToCentimeters, DefaultAcceptanceRadius)
@@ -455,11 +428,8 @@ ULxAIBehaviorTreeExecutor::ELeafResult ULxAIBehaviorTreeExecutor::TickLeaf(
 
 void ULxAIBehaviorTreeExecutor::ChangeLeaf(const ULxAIBehaviorTreeNodeData* InNode)
 {
-	if (Character && Character->GetCharacterBehaviorControlComponent())
-	{
-		const ELxCharacterMotionType MotionType = InNode ? InNode->GetMotionType() : ELxCharacterMotionType::None;
-		Character->GetCharacterBehaviorControlComponent()->SetBehaviorMotion(MotionType);
-	}
+	if (auto* Transaction = Character ? Character->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr)
+		Transaction->SetBehaviorMotion(InNode ? InNode->GetMotionType() : ELxCharacterMotionType::None);
 	const FGuid NewId = InNode ? InNode->NodeId : FGuid();
 	const ELxAIBehaviorAction NewAction = InNode ? InNode->Action : ELxAIBehaviorAction::Wait;
 	if (CurrentActionNodeId == NewId) return;
@@ -472,8 +442,9 @@ void ULxAIBehaviorTreeExecutor::ChangeLeaf(const ULxAIBehaviorTreeNodeData* InNo
 
 void ULxAIBehaviorTreeExecutor::ResetLeafProgress(const bool bStopMovement)
 {
-	if (bHasBehaviorFacingRequest && Character && Character->GetCharacterBehaviorControlComponent())
-		Character->GetCharacterBehaviorControlComponent()->RemoveFacingControlRequest(0.0f);
+	auto* Transaction = Character && (bHasBehaviorFacingRequest || bStopMovement)
+		? Character->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	if (bHasBehaviorFacingRequest && Transaction) Transaction->RemoveFacingControlRequest(0.00f);
 	bHasBehaviorFacingRequest = false;
 	bCurrentLeafRunning = false;
 	WaitStartTime = -1.0;
@@ -490,14 +461,13 @@ void ULxAIBehaviorTreeExecutor::ResetLeafProgress(const bool bStopMovement)
 	bHasRandomFleeDestination = false;
 	RandomFleeProgressLocation = FVector::ZeroVector;
 	RandomFleeStalledSeconds = 0.0f;
-	if (bStopMovement && Character && Character->GetCharacterBehaviorControlComponent())
-		Character->GetCharacterBehaviorControlComponent()->StopActiveMovement();
+	if (bStopMovement && IsValid(Transaction)) Transaction->StopActiveMovement();
 }
 
 bool ULxAIBehaviorTreeExecutor::MoveToLocation(const FVector& InLocation, const float InAcceptanceRadius)
 {
-	ULxCharacterBehaviorControlComponent* Behavior = Character ? Character->GetCharacterBehaviorControlComponent() : nullptr;
-	return Behavior && Behavior->RequestMoveToLocation(InLocation, FMath::Max(1.0f, InAcceptanceRadius));
+	ULxCharacterDataTransactionComponent* Behavior = Character ? Character->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	return Behavior && Behavior->RequestMoveToLocation(InLocation * 0.01, FMath::Max(1.0f, InAcceptanceRadius) * 0.01f);
 }
 
 bool ULxAIBehaviorTreeExecutor::ChoosePointPatrolDestination(const FVector& InPointCenter,
@@ -582,7 +552,7 @@ bool ULxAIBehaviorTreeExecutor::ChooseRandomFleeDestination(const ULxAIBehaviorT
 				|| FVector::Dist2D(SelfLocation, Candidate.Location) <= DefaultAcceptanceRadius * 2.0f
 				|| (bHasRandomFleeDestination && FVector::Dist2D(RandomFleeDestination, Candidate.Location) <= DefaultAcceptanceRadius * 2.0f)
 				|| !IsRandomFleeSegmentClear(Candidate.Location)) continue;
-			if (!Character->GetCharacterBehaviorControlComponent()->RequestMoveToLocationDirect(Candidate.Location, DefaultAcceptanceRadius)) continue;
+			if (!Character->FindComponentByClass<ULxCharacterDataTransactionComponent>()->RequestMoveToLocationDirect(Candidate.Location * 0.01, DefaultAcceptanceRadius * 0.01f)) continue;
 			RandomFleeDestination = Candidate.Location;
 			bHasRandomFleeDestination = true;
 			RandomFleeProgressLocation = SelfLocation;
@@ -603,18 +573,17 @@ ULxAINavigationRegistry* ULxAIBehaviorTreeExecutor::GetNavigationRegistry() cons
 ULxAIBehaviorTreeExecutor::ELeafResult ULxAIBehaviorTreeExecutor::ReleaseSkill(
 	const ULxAIBehaviorTreeNodeData& InNode, AActor* InTarget, const FVector& InTargetLocation)
 {
-	ULxSkillBackpackModule* Backpack = Character->GetSkillBackpackComponent();
-	ULxSkillCastModule* Cast = Character->GetSkillCastComponent();
-	if (!Backpack || !Cast) return ELeafResult::Failed;
-	if (!Cast->IsSkillCastIdle()) return ELeafResult::Running;
-	ULxSkillItem* Item = Backpack->FindSkillItemByTagID(InNode.SkillItemId);
+	ULxCharacterDataTransactionComponent* Transaction = Character->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+	if (!Transaction) return ELeafResult::Failed;
+	if (!Transaction->IsSkillCastIdle()) return ELeafResult::Running;
+	ULxSkillItem* Item = Transaction->FindSkillItemByTagID(InNode.SkillItemId);
 	if (!Item)
 	{
-		Backpack->AddSkillItemsByTagID({InNode.SkillItemId});
-		Item = Backpack->FindSkillItemByTagID(InNode.SkillItemId);
+		Transaction->AddSkillItemsByTagID({InNode.SkillItemId});
+		Item = Transaction->FindSkillItemByTagID(InNode.SkillItemId);
 	}
 	if (!Item) return ELeafResult::Failed;
 	const FVector Direction = (InTargetLocation - Character->GetActorLocation()).GetSafeNormal();
-	const FLxSkillCastContext Context = Cast->MakeSkillCastContext(Character, InTarget, InTargetLocation, true, Direction, !Direction.IsNearlyZero());
-	return Cast->ReleaseSkillItemDirectly(Item, Context) ? ELeafResult::Completed : ELeafResult::Failed;
+	const FLxSkillCastContext Context = Transaction->MakeSkillCastContext(Character, InTarget, InTargetLocation, true, Direction, !Direction.IsNearlyZero());
+	return Transaction->ReleaseSkillItemDirectly(Item, Context) ? ELeafResult::Completed : ELeafResult::Failed;
 }

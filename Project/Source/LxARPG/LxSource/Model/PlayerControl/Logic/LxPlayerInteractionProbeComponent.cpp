@@ -42,7 +42,9 @@ bool ULxPlayerInteractionProbeComponent::IsInPassiveRange(const USphereComponent
 
 ULxPlayerInteractionProbeComponent::ULxPlayerInteractionProbeComponent()
 {
-    PrimaryComponentTick.bCanEverTick = true;
+    InteractionModule = CreateDefaultSubobject<ULxPlayerInteractionModule>(TEXT("玩家交互模块"));
+	SetIsReplicatedByDefault(true);
+	PrimaryComponentTick.bCanEverTick = true;
     PrimaryComponentTick.TickGroup = TG_PostPhysics;
     PrimaryComponentTick.TickInterval = 0.05f;
 }
@@ -60,19 +62,22 @@ void ULxPlayerInteractionProbeComponent::ClearDetectedProviders()
     for (const auto& Provider : Previous)
         if (Provider.IsValid()) Provider->UpdatePassivePlayerOverlap(GetOwner(), false);
     if (auto* Player = Cast<ALxPlayerCharacter>(GetOwner()))
-        if (auto* Interaction = Player->GetPlayerInteractionComponent())
+        if (auto* Interaction = InteractionModule.Get())
             Interaction->UpdateCompanionCandidates({}, {});
 }
 
 void ULxPlayerInteractionProbeComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
     ClearDetectedProviders();
-    Super::EndPlay(Reason);
+    ShutdownSeat();
+	InteractionModule->ShutdownModule();
+	Super::EndPlay(Reason);
 }
 
 void ULxPlayerInteractionProbeComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction)
 {
     Super::TickComponent(DeltaTime, TickType, TickFunction);
+    if (ActiveSeat && GetOwner()->HasAuthority()) CheckSeat();
     ACharacter* Character = Cast<ACharacter>(GetOwner());
     if (!Character || !Cast<APlayerController>(Character->GetController())
         || (!Character->HasAuthority() && !Character->IsLocallyControlled()))
@@ -111,6 +116,6 @@ void ULxPlayerInteractionProbeComponent::TickComponent(float DeltaTime, ELevelTi
     // 目标内部去重，并重新确认范围；同时兼容换树后重新登记同一个对象。
     for (const auto& Provider : Current)
         if (Provider.IsValid()) Provider->UpdatePassivePlayerOverlap(Character, true);
-    if (auto* Interaction = Player ? Player->GetPlayerInteractionComponent() : nullptr)
+    if (auto* Interaction = Player ? InteractionModule.Get() : nullptr)
         Interaction->UpdateCompanionCandidates(Seats, PartyCandidates);
 }

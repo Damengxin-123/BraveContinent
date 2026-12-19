@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "LxProfessionTypes.h"
+#include "LxARPG/LxSource/Model/Attribute/DataType/LxAttributeEnumType.h"
 #include "LxProfessionTreeAsset.generated.h"
 
 class UEdGraph;
@@ -51,6 +52,16 @@ public:
 	/** 逐级词条加成，第一个元素对应1级；其中经验字段仅作为由公式生成的兼容缓存。 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="等级加成", meta=(DisplayName="各等级加成"))
 	TArray<FLxProfessionLevelEffectConfig> Levels;
+
+	/** 非空时玩家必须属于其中一个种族。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="职业|学习", meta=(DisplayName="允许种族"))
+	TArray<ELxCharacterRaceType> AllowedRaces;
+	/** 任选一项即可满足附加前置，画布上的普通前置仍须全部满足。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="职业|学习", meta=(DisplayName="任一前置职业", Categories="职业"))
+	TArray<FGameplayTag> AnyPrerequisiteProfessions;
+	/** 两个职业在任一侧声明关系即可双向互斥。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="职业|学习", meta=(DisplayName="互斥职业", Categories="职业"))
+	TArray<FGameplayTag> ConflictingProfessions;
 
 	/** 根据等级x计算二次增长经验；x从1开始，不受等级上限限制，超出浮点范围时饱和。 */
 	UFUNCTION(BlueprintPure, Category="职业|升级经验", meta=(DisplayName="计算职业等级经验需求"))

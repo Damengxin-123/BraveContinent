@@ -30,12 +30,23 @@ bool ALxSceneNpcManager::IsPlacedNpc(const ALxBaseCharacter& Character)
 		(AICharacter && (AICharacter->UsesNpcBehaviorTree() || AICharacter->GetAIBehaviorTreeAsset()));
 }
 
+void ALxSceneNpcManager::RegisterNpc(ALxBaseCharacter& Character)
+{
+	if (Character.SceneNpcManager.IsValid() && Character.SceneNpcManager.Get() != this) return;
+	Character.SceneNpcManager = this;
+	LastActiveTimeByNpc.FindOrAdd(&Character, GetWorld()->GetTimeSeconds());
+	// 控制器可能在休眠期间重新接管同一个角色。
+	if (Character.bSceneNpcDormant)
+		ApplyNpcDormancy(Character, true);
+}
+
 void ALxSceneNpcManager::ApplyNpcDormancy(ALxBaseCharacter& Character, bool bDormant)
 {
-	if (Character.bSceneNpcDormant == bDormant) return;
+	auto* Controller = Cast<ALxAIController>(Character.GetController());
+	// 先撤销行为持有的移动，再关运动更新。唤醒时先恢复导航调用器。
+	if (bDormant && Controller) Controller->SetNpcDistancePaused(true);
 	Character.SetSceneNpcDormant(bDormant);
-	if (ALxAIController* Controller = Cast<ALxAIController>(Character.GetController()))
-		Controller->SetSceneBehaviorPaused(bDormant);
+	if (!bDormant && Controller) Controller->SetNpcDistancePaused(false);
 }
 
 void ALxSceneNpcManager::UpdateManagedActors(TConstArrayView<const APawn*> Players)
@@ -46,41 +57,55 @@ void ALxSceneNpcManager::UpdateManagedActors(TConstArrayView<const APawn*> Playe
 	const double SleepDistanceSquared = FMath::Square(FMath::Max(SleepDistanceMeters, WakeDistanceMeters) * CentimetersPerMeter);
 	int32 RemainingSleeps = MaxNpcSleepsPerUpdate;
 
+	// 仅显式放置的管理器还负责旧版的无行为树居民。
+	if (!bRegisteredOnly)
+	{
+		for (TActorIterator<ALxBaseCharacter> It(World); It; ++It)
+		{
+			if (!It->SceneNpcManager.IsValid() && IsPlacedNpc(**It)) RegisterNpc(**It);
+		}
+	}
+
 	for (auto It = LastActiveTimeByNpc.CreateIterator(); It; ++It)
 	{
-		if (!It.Key().IsValid()) It.RemoveCurrent();
-	}
-	for (TActorIterator<ALxBaseCharacter> It(World); It; ++It)
-	{
-		ALxBaseCharacter& Character = **It;
-		if (Character.SceneNpcManager.IsValid() && Character.SceneNpcManager.Get() != this) continue;
-		if (!IsPlacedNpc(Character))
+		ALxBaseCharacter* Character = It.Key().Get();
+		if (!Character)
 		{
-			if (LastActiveTimeByNpc.Remove(&Character) > 0)
-			{
-				ApplyNpcDormancy(Character, false);
-				Character.SceneNpcManager.Reset();
-			}
+			It.RemoveCurrent();
+			continue;
+		}
+		auto* Npc = Cast<ALxAICharacter>(Character);
+		const bool bResident = Npc && Npc->UsesNpcBehaviorTree() && !Npc->UsesMonsterDeath() &&
+			!Npc->IsSummonedCompanion() && !Npc->GetPartyLeader() && !Npc->IsPlayerControlled();
+		if (!bResident && (bRegisteredOnly || !IsPlacedNpc(*Character)))
+		{
+			ApplyNpcDormancy(*Character, false);
+			Character->SceneNpcManager.Reset();
+			It.RemoveCurrent();
 			continue;
 		}
 
-		Character.SceneNpcManager = this;
-		double& LastActiveTime = LastActiveTimeByNpc.FindOrAdd(&Character, Now);
-		const FVector Location = Character.GetActorLocation();
-		const bool bDormant = Character.bSceneNpcDormant;
+		const FVector Location = Character->GetActorLocation();
+		const bool bDormant = Character->bSceneNpcDormant;
 		const double DistanceSquared = bDormant ? WakeDistanceSquared : SleepDistanceSquared;
-		const ALxAIController* Controller = Cast<ALxAIController>(Character.GetController());
-		const bool bKeepActive = Character.GetCurrentState() == ELxCharacterState::Dead ||
-			(Controller && Controller->GetCurrentAnalysisDecision().Entry != ELxAIBehaviorEntry::Calm) ||
+		const auto* Controller = Cast<ALxAIController>(Character->GetController());
+		const auto* Interaction = Character->FindComponentByClass<ULxInteractableComponent>();
+		const bool bKeepActive = Character->GetCurrentState() == ELxCharacterState::Dead ||
+			(Interaction && Interaction->GetNpcConversationTarget()) ||
+			(Controller && (Controller->IsDriveBehaviorPaused() ||
+				Controller->GetCurrentAnalysisDecision().Entry != ELxAIBehaviorEntry::Calm)) ||
 			Players.ContainsByPredicate([&](const APawn* Player)
 			{
 				return FVector::DistSquared(Player->GetActorLocation(), Location) <= DistanceSquared;
 			});
-		if (bKeepActive) LastActiveTime = Now;
-		if (bDormant && bKeepActive) ApplyNpcDormancy(Character, false);
-		if (!bDormant && !bKeepActive && RemainingSleeps > 0 && Now - LastActiveTime >= SleepGraceSeconds)
+		if (bKeepActive)
 		{
-			ApplyNpcDormancy(Character, true);
+			It.Value() = Now;
+			if (bDormant) ApplyNpcDormancy(*Character, false);
+		}
+		else if (!bDormant && RemainingSleeps > 0 && Now - It.Value() >= SleepGraceSeconds)
+		{
+			ApplyNpcDormancy(*Character, true);
 			--RemainingSleeps;
 		}
 	}

@@ -1,7 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "LxRoadConnectionSolver.generated.h"
-class ALxSplineRoadActor;
 class AActor;
 
 /** 自动吸附后的端点截面，仅用于生成，不修改用户的样条。 */

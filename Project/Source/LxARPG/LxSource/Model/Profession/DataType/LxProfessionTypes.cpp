@@ -1,6 +1,6 @@
 #include "LxProfessionTypes.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/Model/Profession/Logic/LxProfessionDefinition.h"
 
 namespace
@@ -38,11 +38,11 @@ namespace
 		return NumberText;
 	}
 
-	FString MakeProfessionNameText(FGameplayTag InProfessionIDTag, const ULxCharacterDataTransferComponent* InDataTransferComponent, const FString& InSuffix = FString())
+	FString MakeProfessionNameText(FGameplayTag InProfessionIDTag, const ULxCharacterDataTransactionComponent* InTransaction, const FString& InSuffix = FString())
 	{
-		if (InDataTransferComponent != nullptr)
+		if (InTransaction != nullptr)
 		{
-			if (const ULxProfessionDefinition* ProfessionDefinition = InDataTransferComponent->GetProfessionDefinition(InProfessionIDTag))
+			if (const ULxProfessionDefinition* ProfessionDefinition = InTransaction->GetProfessionDefinition(InProfessionIDTag))
 			{
 				return LxProfessionDisplayTools::MakeRichTextWithDefaultStyle(ProfessionDefinition->GetProfessionBaseInfo().ProfessionName, InSuffix);
 			}
@@ -137,7 +137,7 @@ namespace LxProfessionDisplayTools
 		return DisplayText.GetStyledText().ToString();
 	}
 
-	FLxProfessionRichDisplayTextResult BuildRequirementDisplayText(const ULxProfessionDefinition* InProfessionDefinition, const ULxCharacterDataTransferComponent* InDataTransferComponent)
+	FLxProfessionRichDisplayTextResult BuildRequirementDisplayText(const ULxProfessionDefinition* InProfessionDefinition, const ULxCharacterDataTransactionComponent* InTransaction)
 	{
 		TArray<FString> LineList;
 		if (InProfessionDefinition == nullptr)
@@ -150,7 +150,7 @@ namespace LxProfessionDisplayTools
 			const FString LevelSuffix = DependencyRule.bRequireMaxLevel
 				? TEXT(" 满级")
 				: FString::Printf(TEXT(" Lv.%d"), FMath::Max(1, DependencyRule.RequiredLevel));
-			LineList.Add(MakeOrdinaryLabelText(TEXT("前置职业：")) + MakeProfessionNameText(DependencyRule.ProfessionIDTag, InDataTransferComponent, LevelSuffix));
+			LineList.Add(MakeOrdinaryLabelText(TEXT("前置职业：")) + MakeProfessionNameText(DependencyRule.ProfessionIDTag, InTransaction, LevelSuffix));
 		}
 
 		for (const FLxProfessionAttributeRequirement& AttributeRequirement : InProfessionDefinition->GetAttributeRequirements())
@@ -166,7 +166,7 @@ namespace LxProfessionDisplayTools
 		return MakeDisplayTextResult(LineList);
 	}
 
-	FLxProfessionRichDisplayTextResult BuildInfluenceDisplayText(const ULxProfessionDefinition* InProfessionDefinition, const ULxCharacterDataTransferComponent* InDataTransferComponent)
+	FLxProfessionRichDisplayTextResult BuildInfluenceDisplayText(const ULxProfessionDefinition* InProfessionDefinition, const ULxCharacterDataTransactionComponent* InTransaction)
 	{
 		TArray<FString> LineList;
 		if (InProfessionDefinition == nullptr)
@@ -188,7 +188,7 @@ namespace LxProfessionDisplayTools
 
 			const FString SourceSuffix = FString::Printf(TEXT(" Lv.%d"), FMath::Max(1, InfluenceRule.RequiredSourceLevel));
 			LineList.Add(MakeOrdinaryLabelText(TEXT("影响来源："))
-				+ MakeProfessionNameText(InfluenceRule.SourceProfessionIDTag, InDataTransferComponent, SourceSuffix)
+				+ MakeProfessionNameText(InfluenceRule.SourceProfessionIDTag, InTransaction, SourceSuffix)
 				+ MakeOrdinaryLabelText(TEXT("：") + FString::Join(DetailTextList, TEXT("，"))));
 		}
 

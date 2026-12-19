@@ -1,6 +1,7 @@
 #include "Modules/ModuleManager.h"
 #include "AssetToolsModule.h"
 #include "DetailCategoryBuilder.h"
+#include "LxARPG/LxSource/Systems/GameMode/LxLevelSettings.h"
 #include "DetailLayoutBuilder.h"
 #include "DetailWidgetRow.h"
 #include "IDetailCustomization.h"
@@ -15,9 +16,28 @@
 #include "ScopedTransaction.h"
 #include "Widgets/Input/SNumericEntryBox.h"
 #include "Widgets/Text/STextBlock.h"
+#include "Runtime/Launch/Resources/Version.h"
+
+#if WITH_DEV_AUTOMATION_TESTS && ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION == 9
+#include "Tests/LxSmokeTestLocalization.h"
+#endif
 
 namespace
 {
+    /** 仅展示项目配置，过滤引擎和插件附加的分类。 */
+    class FLxLevelSettingsDetails final : public IDetailCustomization
+    {
+    public:
+        /** 按当前编辑器实际生成的分类隐藏继承项。 */
+        virtual void CustomizeDetails(IDetailLayoutBuilder& Builder) override
+        {
+            TArray<FName> Categories;
+            Builder.GetCategoryNames(Categories);
+            for (FName Category : Categories)
+                if (Category != TEXT("启动设置")) Builder.HideCategory(Category);
+        }
+    };
+
     /** 将直接编辑的数量输入放在路线详情中，数量始终来自样条。 */
     class FLxAIRouteDetails final : public IDetailCustomization
     {
@@ -81,6 +101,10 @@ namespace
 /** 注册玩法资产编辑器及玩法场景类型的详情面板。 */
 class FLxMigratedEditorModule : public IModuleInterface
 {
+#if WITH_DEV_AUTOMATION_TESTS && ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION == 9
+    /** 仅在开发自动化构建中兼容引擎自检的本地化输入。 */
+    FLxSmokeTestLocalization SmokeTestLocalization;
+#endif
     /** 保存注册对象，卸载模块时成对注销。 */
     TArray<TSharedPtr<IAssetTypeActions>> Actions;
 public:
@@ -99,7 +123,10 @@ public:
         Actions.Add(MakeShared<FLxQuestSeriesAssetTypeActions>());
         IAssetTools& Tools = FModuleManager::LoadModuleChecked<FAssetToolsModule>("AssetTools").Get();
         for (const auto& Action : Actions) Tools.RegisterAssetTypeActions(Action.ToSharedRef());
-        FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor").RegisterCustomClassLayout(
+        auto& Properties = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor");
+        Properties.RegisterCustomClassLayout(ALxLevelSettings::StaticClass()->GetFName(),
+            FOnGetDetailCustomizationInstance::CreateLambda([] { return MakeShared<FLxLevelSettingsDetails>(); }));
+        Properties.RegisterCustomClassLayout(
             ALxAIRouteActor::StaticClass()->GetFName(), FOnGetDetailCustomizationInstance::CreateStatic(&FLxAIRouteDetails::MakeInstance));
     }
     /** 编辑器关闭时释放类型注册。 */
@@ -108,7 +135,10 @@ public:
         if (FAssetToolsModule* Module = FModuleManager::GetModulePtr<FAssetToolsModule>("AssetTools"))
             for (const auto& Action : Actions) Module->Get().UnregisterAssetTypeActions(Action.ToSharedRef());
         if (auto* Properties = FModuleManager::GetModulePtr<FPropertyEditorModule>("PropertyEditor"))
+        {
+            Properties->UnregisterCustomClassLayout(ALxLevelSettings::StaticClass()->GetFName());
             Properties->UnregisterCustomClassLayout(ALxAIRouteActor::StaticClass()->GetFName());
+        }
         Actions.Reset();
     }
 };

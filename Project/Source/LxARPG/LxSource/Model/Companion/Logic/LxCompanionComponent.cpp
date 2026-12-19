@@ -1,11 +1,10 @@
 #include "LxCompanionComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxDriverSeatComponent.h"
 
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
-#include "LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
-#include "LxSource/Model/BehaviorControl/LxCharacterLocomotionComponent.h"
 #include "LxSource/Model/Chat/Logic/LxPlayerChatComponent.h"
 #include "LxSource/Model/PlayerControl/Logic/LxPlayerInteractionModule.h"
 #include "LxSource/Player/Characters/LxPlayerCharacter.h"
@@ -137,7 +136,7 @@ void ULxCompanionComponent::OnRep_State()
 		Player->StopJumping();
 		Player->bUseControllerRotationPitch = Player->bUseControllerRotationYaw = Player->bUseControllerRotationRoll = false;
 		Player->ConsumeMovementInputVector();
-		if (auto* Locomotion = Player->GetCharacterLocomotionComponent(); Locomotion && Player->HasAuthority())
+		if (auto* Locomotion = Player->FindComponentByClass<ULxCharacterDataTransactionComponent>(); Locomotion && Player->HasAuthority())
 			Locomotion->SetSprintRequested(false);
 		Move->StopMovementImmediately();
 		Move->DisableMovement();
@@ -163,15 +162,14 @@ void ULxCompanionComponent::OnRep_State()
 		Player->ConsumeMovementInputVector();
 		Move->ClearAccumulatedForces();
 		Move->SetComponentTickEnabled(bMovementTick);
-		if (Player->GetCharacterAttributeComponent()->IsCharacterAlive())
+		if (Player->FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive())
 			Move->SetMovementMode(static_cast<EMovementMode>(GroundMode));
 	}
 	else return;
 
-	if (auto* Interaction = Player->GetPlayerInteractionComponent())
+	if (auto* Interaction = Player->FindComponentByClass<ULxCharacterDataTransactionComponent>())
 	{
-		if (IsDriving() && !Interaction->CanSelectEntranceOption()) Interaction->CancelInteraction();
-		Interaction->RefreshEntranceOptions();
+		Interaction->RefreshInteractionOptions(IsDriving());
 	}
 	OnDrivingChanged.Broadcast(State.Seat);
 }
@@ -195,7 +193,7 @@ void ULxCompanionComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	auto* Player = CastChecked<ALxPlayerCharacter>(GetOwner());
 	if (!IsDriving()) return;
 	if (Player->HasAuthority() && (!Cast<APlayerController>(Player->GetController()) || !State.Seat->IsUsable()
-		|| !Player->GetCharacterAttributeComponent()->IsCharacterAlive()))
+		|| !Player->FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive()))
 	{
 		ForceDismount();
 		return;

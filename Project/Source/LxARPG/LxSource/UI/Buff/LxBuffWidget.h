@@ -5,7 +5,7 @@
 #include "LxBuffWidget.generated.h"
 
 class ULxBuff;
-class ULxCharacterDataTransferComponent;
+class ULxCharacterDataTransactionComponent;
 class ULxItemSlotData;
 
 /** Buff 界面数据列表更新事件，仅供 C++ 监听。 */
@@ -14,7 +14,7 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnBuffUIDataListUpdated, const TArray<UObje
 /**
  * Buff UI 数据适配对象。
  *
- * 只通过角色数据中转组件读取 Buff 列表和监听 Buff 变化，
+ * 只通过角色数据事务接口组件读取 Buff 列表和监听 Buff 变化，
  * 不直接绑定角色 Buff 组件，避免 UI 与底层 Buff 模块耦合。
  */
 UCLASS(BlueprintType, Blueprintable, DisplayName="Buff Widget")
@@ -22,11 +22,16 @@ class LXARPG_API ULxBuffWidget : public ULxUIBaseObject
 {
 	GENERATED_BODY()
 
+private:
+	/** 根据最新 Buff 快照生成可见条目。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
+
 public:
-	virtual void UpdateUIComponents(ULxCharacterDataTransferComponent* CharacterDataTransferComponent) override;
+	virtual void UpdateUIComponents(ULxCharacterDataTransactionComponent* InTransaction) override;
 	virtual void NativeDestruct() override;
 
-	/** 主动从数据中转组件拉取 Buff 列表并刷新 UI 数据。 */
+	/** 主动从角色数据事务接口组件拉取 Buff 列表并刷新 UI 数据。 */
 	UFUNCTION(BlueprintCallable, Category="Buff UI", DisplayName="刷新Buff列表")
 	void RefreshBuffList();
 
@@ -42,7 +47,7 @@ public:
 	FOnBuffUIDataListUpdated OnBuffUIDataListUpdated;
 
 protected:
-	/** 是否只展示数据中转组件返回的 UI 可见 Buff。 */
+	/** 是否只展示角色数据事务接口组件返回的 UI 可见 Buff。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Buff UI", DisplayName="只显示展示Buff")
 	bool bOnlyShowDisplayBuffs = true;
 
@@ -51,11 +56,11 @@ protected:
 	void OnBuffListUpdated(const TArray<UObject*>& BuffUIDataList);
 
 private:
-	/** 绑定角色数据中转组件。 */
-	void BindDataTransferComponent(ULxCharacterDataTransferComponent* InDataTransferComponent);
+	/** 绑定角色数据事务接口组件。 */
+	void BindTransaction(ULxCharacterDataTransactionComponent* InTransaction);
 
-	/** 解除角色数据中转组件绑定。 */
-	void UnbindDataTransferComponent();
+	/** 解除角色数据事务接口组件绑定。 */
+	void UnbindTransaction();
 
 	/** 根据当前 Buff 列表重建显示槽位。 */
 	void RebuildBuffSlots();
@@ -66,11 +71,11 @@ private:
 	/** 广播当前 Buff UI 数据列表。 */
 	void NotifyBuffListUpdated();
 
-	/** 数据中转组件广播 Buff 列表变化时调用。 */
+	/** 角色数据事务接口组件广播 Buff 列表变化时调用。 */
 	UFUNCTION()
-	void HandleDataTransferBuffChanged(const TArray<ULxBuff*>& BuffList);
+	void HandleTransactionBuffChanged(const TArray<ULxBuff*>& BuffList);
 
-	/** 当前绑定的数据中转组件。 */
+	/** 当前绑定的角色数据事务接口组件。 */
 	/** 当前 UI 正在显示的 Buff 逻辑列表。 */
 	UPROPERTY()
 	TArray<TObjectPtr<ULxBuff>> m_vBuffList;

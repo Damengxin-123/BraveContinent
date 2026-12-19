@@ -8,7 +8,7 @@
 
 class ALxPlayerController;
 
-class ULxCharacterBackpackModule;
+class ULxCharacterDataTransactionComponent;
 class ULxItemBase;
 class ULxItemSlotData;
 class ULxItemTransferTicket;
@@ -50,8 +50,8 @@ public:
 
 	ULxItemSlotData* GetWarehouseSlotAt(int32 SlotIndex) const;
 
-	bool MoveBackpackSlotToWarehouse(ULxCharacterBackpackModule* BackpackComponent, int32 BackpackSlotIndex, int32 WarehouseSlotIndex);
-	bool MoveWarehouseSlotToBackpack(ULxCharacterBackpackModule* BackpackComponent, int32 WarehouseSlotIndex, int32 BackpackSlotIndex);
+	bool MoveBackpackSlotToWarehouse(ULxCharacterDataTransactionComponent* BackpackComponent, int32 BackpackSlotIndex, int32 WarehouseSlotIndex);
+	bool MoveWarehouseSlotToBackpack(ULxCharacterDataTransactionComponent* BackpackComponent, int32 WarehouseSlotIndex, int32 BackpackSlotIndex);
 	bool MoveWarehouseSlot(int32 SourceWarehouseSlotIndex, int32 TargetWarehouseSlotIndex);
 
 	/** 创建安全提取凭证，接收提交前仓库来源保持完整。 */
@@ -132,7 +132,6 @@ private:
 	TArray<FLxItemSaveRecord> DedicatedSlots;
 	/** 界面复用局域网与专用服的库存解码流程。 */
 	void ApplyReplicatedWarehouseSlots(const TArray<FLxItemSaveRecord>& Slots);
-	FLxItemQuote BuildItemQuoteFromSlot(ULxItemSlotData* SlotData) const;
 
 	UFUNCTION()
 	void HandleWarehouseSlotChanged(ULxItemBase* InItemData);

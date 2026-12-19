@@ -23,6 +23,8 @@ public:
  virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
  /** 同步灯具设置；编辑器保持正常亮灯便于布置，运行时根据时段控制。 */
  void Configure(bool bAutomatic, float StartHour, float EndHour, float DurationSeconds);
+ /** 城市管理器通知当前昼夜状态，灯组只负责平滑过渡。 */
+ void SetNightLighting(bool bOn);
  /** 绑定同一世界的时间管理器；无管理器时退回手动常亮，仍保留渐亮。 */
  void BindWorldTime(ULxWorldInfoManager* Manager);
  /** 返回当前真实光强倍率，零为熄灭，一为设定的 EV 光强。 */
@@ -37,6 +39,10 @@ private:
  void HandleTimeChanged(double TotalGameSeconds);
  /** 仅在目标开关变化时启动渐变，避免每次时间通知重置进度。 */
  void RefreshTarget(double Hour);
+ /** 根据目标亮度决定是否启动逐帧渐变。 */
+ void FadeTo(float NewTarget);
+ /** 默认时段由城市统一调度，自定义时段仍使用原有精确边界。 */
+ bool bCityManaged = false;
  /** 已绑定的时间来源，不延长游戏实例生命周期。 */
  TWeakObjectPtr<ULxWorldInfoManager> WorldTime;
  /** 是否已进入运行调度，编辑器构造期间不执行时段判断。 */

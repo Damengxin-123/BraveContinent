@@ -8,7 +8,6 @@ class ALxPlayerCharacter;
 class UAnimSequence;
 class ULxInteractableComponent;
 class ULxRestWidget;
-class ULxRestComponent;
 class UStaticMeshComponent;
 
 /** 一套骨架的坐下动画及其座面和前向校准。 */
@@ -67,7 +66,9 @@ public:
 	TSubclassOf<ULxRestWidget> RestWidgetClass;
 
 private:
-	friend class ULxRestComponent;
+	friend class ULxPlayerInteractionProbeComponent;
+	friend class ULxCharacterMovementManagementComponent;
+	friend class ULxManagedDisplacementModule;
 	/** 返回该角色可以播放的动画。 */
 	const FLxRestAnimation* FindAnimation(const ALxPlayerCharacter* Player) const;
 	/** 登记或释放占用者并刷新交互列表。 */

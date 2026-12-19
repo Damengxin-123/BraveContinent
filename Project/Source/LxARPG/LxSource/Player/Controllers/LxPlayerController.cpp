@@ -2,10 +2,14 @@
 
 
 #include "LxPlayerController.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxARPG/LxSource/UI/MainMenu/LxConfirmDialogWidget.h"
+#include "LxARPG/LxSource/UI/Manager/LxUIManager.h"
+#include "LxARPG/LxSource/Model/Item/DataType/Equipment/LxEquipment.h"
+#include "LxARPG/LxSource/Systems/WorldInfo/LxWeatherView.h"
 #include "LxARPG/LxSource/Systems/LAN/LxLANPlayerComponent.h"
 #include "LxARPG/LxSource/Systems/LxLocalPlayerSubsystem.h"
 #include "LxARPG/LxSource/Systems/LAN/LxLANSubsystem.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/Model/Input/Logic/LxInputComponent.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxInteractableComponent.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxInteractionNode.h"
@@ -14,14 +18,11 @@
 #include "LxARPG/LxSource/Model/Item/DataType/Consumable/LxConsumable.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxQuestInteractionComponent.h"
 #include "LxARPG/LxSource/Model/PlayerControl/Logic/LxPlayerInteractionModule.h"
-#include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkillCastComponent.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxTradeContainerInteractionComponent.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxTriggerMechanismInteractionComponent.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxTreasureChestInteractionComponent.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxWarehouseInteractionComponent.h"
 #include "LxSource/World/InteractionObjects/LxHouseFurniture.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterBackpackComponent.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterEquipmentComponent.h"
 #include "LxARPG/LxSource/Model/Item/Logic/LxSafeItemOperations.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
 #include "LxARPG/LxSource/Model/Chat/Logic/LxPlayerChatComponent.h"
@@ -30,6 +31,7 @@
 #include "LxSource/World/InteractionObjects/LxHouseControl.h"
 #include "LxARPG/LxSource/Model/SystemOperate/LxPlayerSystemOperateComponent.h"
 #include "LxARPG/LxSource/Systems/GameMode/LxARPGGameMode.h"
+#include "LxARPG/LxSource/World/Travel/LxRegionTravelComponent.h"
 #include "GameFramework/Actor.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
@@ -48,7 +50,7 @@ void ALxPlayerController::ServerUpdateNpcConversation_Implementation(AActor* Npc
 		return;
 	}
 
-	ULxPlayerInteractionModule* Module = PlayerCharacter->GetPlayerInteractionComponent();
+	ULxPlayerInteractionModule* Module = ULxCharacterDataTransactionComponent::InteractionContext(PlayerCharacter);
 	if (!Module || Interaction->GetInteractionTreeRevision() != TreeRevision
 		|| !Module->IsInteractableComponentInRange(Interaction)) return;
 	const ULxInteractionNode* Node = Interaction->FindInteractionNodeByRuntimeIndex(RuntimeNodeIndex);
@@ -64,27 +66,29 @@ namespace
 	template <typename TFeature>
 	TFeature* FindInteractionFeature(const ALxPlayerController& PlayerController, AActor* InteractionOwner,
 		int32 RuntimeNodeIndex, int32 InteractionTreeRevision,
-		ELxInteractionActionType ExpectedType)
+		ELxInteractionActionType ExpectedType, ULxInteractableComponent* ExactComponent = nullptr)
 	{
 		if (!InteractionOwner)
 		{
 			return nullptr;
 		}
 		const ALxPlayerCharacter* PlayerCharacter = Cast<ALxPlayerCharacter>(PlayerController.GetPawn());
-		ULxPlayerInteractionModule* PlayerInteractionModule = PlayerCharacter
-			? PlayerCharacter->GetPlayerInteractionComponent()
+		auto* PlayerInteractionModule = PlayerCharacter
+			? PlayerCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>()
 			: nullptr;
-		ULxInteractableComponent* InteractableComponent = InteractionOwner->FindComponentByClass<ULxInteractableComponent>();
+		// 同一建筑可有多扇门窗，按请求的组件校验范围、版本和节点。
+		ULxInteractableComponent* InteractableComponent = ExactComponent ? ExactComponent
+			: InteractionOwner->FindComponentByClass<ULxInteractableComponent>();
 		if (!PlayerInteractionModule || !InteractableComponent
 			|| InteractableComponent->GetInteractionTreeRevision() != InteractionTreeRevision
-			|| !PlayerInteractionModule->IsInteractableComponentInRange(InteractableComponent))
+			|| !PlayerInteractionModule->IsInteractionInRange(InteractableComponent))
 		{
 			return nullptr;
 		}
 
 		ULxInteractionNode* InteractionNode = InteractableComponent->FindInteractionNodeByRuntimeIndex(RuntimeNodeIndex);
 		if (!InteractionNode || InteractionNode->GetInteractionActionType() != ExpectedType
-			|| !InteractionNode->CanProcessActiveInteractionRequest(PlayerInteractionModule))
+			|| !PlayerInteractionModule->CanRequestInteraction(InteractionNode))
 		{
 			return nullptr;
 		}
@@ -96,7 +100,7 @@ namespace
 	struct FLxResolvedItemContainer
 	{
 		/** 当前控制角色自己的背包模块。 */
-		ULxCharacterBackpackModule* Backpack = nullptr;
+		ULxCharacterDataTransactionComponent* Backpack = nullptr;
 		/** 通过交互权限检查的仓库模块。 */
 		ULxWarehouseInteractionComponent* Warehouse = nullptr;
 		/** 只作为快速取出来源的宝箱模块。 */
@@ -172,12 +176,13 @@ namespace
 		}
 		if (Address.Kind == ELxItemContainerKind::Backpack)
 		{
-			if ((Address.Owner && Address.Owner != Character) || !Character->GetCharacterBackpackComponent())
+        auto* Backpack = Character->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+			if ((Address.Owner && Address.Owner != Character) || !Backpack)
 			{
 				OutFailure = NSLOCTEXT("LxItemOperation", "InvalidBackpack", "无法访问该背包。");
 				return false;
 			}
-			OutContainer.Backpack = Character->GetCharacterBackpackComponent();
+			OutContainer.Backpack = Backpack;
 			return true;
 		}
 		if (Address.Kind == ELxItemContainerKind::Warehouse)
@@ -232,6 +237,7 @@ ALxPlayerController::ALxPlayerController()
 	m_pSystemOperateComponent = CreateDefaultSubobject<ULxPlayerSystemOperateComponent>(TEXT("系统操作组件"));
 	CreateDefaultSubobject<ULxLANPlayerComponent>(TEXT("局域网角色连接"));
 	m_pChatComponent = CreateDefaultSubobject<ULxPlayerChatComponent>(TEXT("玩家聊天组件"));
+	RegionTravelComponent = CreateDefaultSubobject<ULxRegionTravelComponent>(TEXT("RegionTravelComponent"));
 
 }
 
@@ -239,6 +245,19 @@ ALxPlayerController::ALxPlayerController()
 void ALxPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
+	if (IsLocalController() && GetNetMode() != NM_DedicatedServer)
+	{
+		FActorSpawnParameters Params;
+		Params.Owner = this;
+		Params.ObjectFlags |= RF_Transient;
+		WeatherViewActor = GetWorld()->SpawnActor<AActor>(AActor::StaticClass(), FTransform::Identity, Params);
+		if (WeatherViewActor.IsValid())
+		{
+			auto* View = NewObject<ULxWeatherView>(WeatherViewActor.Get(), NAME_None, RF_Transient);
+			WeatherViewActor->AddInstanceComponent(View);
+			View->RegisterComponent();
+		}
+	}
 	SubmitLocalCharacterIdentity();
 	InitializeLocalPlayer();
 }
@@ -405,19 +424,19 @@ void ALxPlayerController::ServerExecuteItemOperation_Implementation(const FLxIte
 	if (SourceContainer.Trade || TargetContainer.Trade)
 	{
 		const ALxBaseCharacter* CurrentCharacter = Cast<ALxBaseCharacter>(GetPawn());
-		ULxCharacterDataTransferComponent* DataTransfer = CurrentCharacter ? CurrentCharacter->GetCharacterDataTransferComponent() : nullptr;
-		if (DataTransfer && SourceContainer.Trade && TargetContainer.Backpack)
+		ULxCharacterDataTransactionComponent* Transaction = CurrentCharacter ? CurrentCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+		if (Transaction && SourceContainer.Trade && TargetContainer.Backpack)
 		{
 			// 商品不走普通物品转移，沿用交易模块原有整堆购买规则与金币事务。
-			Result.bSucceeded = SourceContainer.Trade->BuyTradeSlot(SourceSlot, DataTransfer);
+			Result.bSucceeded = SourceContainer.Trade->BuyTradeSlot(SourceSlot, Transaction);
 			Result.Message = Result.bSucceeded
 				? NSLOCTEXT("LxItemOperation", "QuickPurchaseSucceeded", "物品购买成功。")
 				: NSLOCTEXT("LxItemOperation", "QuickPurchaseFailed", "购买失败，请检查金币、背包空间或商品状态；物品与金币已保留。");
 		}
-		else if (DataTransfer && SourceContainer.Backpack && TargetContainer.Trade)
+		else if (Transaction && SourceContainer.Backpack && TargetContainer.Trade)
 		{
 			// 出售仍由交易模块按当前收购比例执行，界面不直接清槽或增加金币。
-			Result.bSucceeded = TargetContainer.Trade->SellBackpackSlot(SourceSlot, DataTransfer);
+			Result.bSucceeded = TargetContainer.Trade->SellBackpackSlot(SourceSlot, Transaction);
 			Result.Message = Result.bSucceeded
 				? NSLOCTEXT("LxItemOperation", "QuickSaleSucceeded", "物品出售成功。")
 				: NSLOCTEXT("LxItemOperation", "QuickSaleFailed", "出售失败，请检查物品状态或金币容量；物品与金币已保留。");
@@ -541,7 +560,7 @@ void ALxPlayerController::ServerMoveItemBetweenBackpackAndWarehouse_Implementati
 	ULxWarehouseInteractionComponent* WarehouseComponent = FindInteractionFeature<ULxWarehouseInteractionComponent>(
 		*this, WarehouseOwner, RuntimeNodeIndex, InteractionTreeRevision, ELxInteractionActionType::Warehouse);
 	const ALxBaseCharacter* CurrentCharacter = Cast<ALxBaseCharacter>(GetPawn());
-	ULxCharacterBackpackModule* BackpackComponent = CurrentCharacter ? CurrentCharacter->GetCharacterBackpackComponent() : nullptr;
+	ULxCharacterDataTransactionComponent* BackpackComponent = CurrentCharacter ? CurrentCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 	if (WarehouseComponent == nullptr || BackpackComponent == nullptr)
 	{
 		return;
@@ -559,7 +578,7 @@ void ALxPlayerController::ServerMoveItemBetweenBackpackAndWarehouse_Implementati
 void ALxPlayerController::ServerMoveBackpackSlot_Implementation(int32 SourceSlotIndex, int32 TargetSlotIndex)
 {
 	const ALxBaseCharacter* CurrentCharacter = Cast<ALxBaseCharacter>(GetPawn());
-	ULxCharacterBackpackModule* BackpackComponent = CurrentCharacter ? CurrentCharacter->GetCharacterBackpackComponent() : nullptr;
+	ULxCharacterDataTransactionComponent* BackpackComponent = CurrentCharacter ? CurrentCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 	if (BackpackComponent)
 	{
 		BackpackComponent->MoveBackpackSlot(SourceSlotIndex, TargetSlotIndex);
@@ -569,17 +588,16 @@ void ALxPlayerController::ServerMoveBackpackSlot_Implementation(int32 SourceSlot
 void ALxPlayerController::ServerMoveEquipmentSlot_Implementation(bool bSourceEquipment, int32 SourceSlotIndex, int32 TargetSlotIndex)
 {
     auto* CurrentCharacter = Cast<ALxBaseCharacter>(GetPawn());
-    auto* Equipment = CurrentCharacter ? CurrentCharacter->GetCharacterEquipmentComponent() : nullptr;
-    auto* Backpack = CurrentCharacter ? CurrentCharacter->GetCharacterBackpackComponent() : nullptr;
-    if (!Equipment || !Backpack) return;
-    const auto& Slots = Equipment->GetEquipmentSlots();
+    auto* Transaction = CurrentCharacter ? CurrentCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+    if (!Transaction) return;
+    const auto& Slots = Transaction->GetEquipmentSlots();
     const int32 EquipmentIndex = bSourceEquipment ? SourceSlotIndex : TargetSlotIndex;
     if (!Slots.IsValidIndex(EquipmentIndex)) return;
     ULxItemSlotData* EquipmentSlot = Slots[EquipmentIndex];
-    ULxItemSlotData* BackpackSlot = Backpack->GetBackpackSlotAt(bSourceEquipment ? TargetSlotIndex : SourceSlotIndex);
+    ULxItemSlotData* BackpackSlot = Transaction->GetBackpackSlotAt(bSourceEquipment ? TargetSlotIndex : SourceSlotIndex);
     if (!EquipmentSlot || !BackpackSlot) return;
-    if (bSourceEquipment) BackpackSlot->ItemEnterToThis(EquipmentSlot);
-    else EquipmentSlot->ItemEnterToThis(BackpackSlot);
+    if (bSourceEquipment) Transaction->MoveEquipmentItem(BackpackSlot, EquipmentSlot);
+    else Transaction->MoveEquipmentItem(EquipmentSlot, BackpackSlot);
 }
 
 void ALxPlayerController::ServerMoveWarehouseSlot_Implementation(AActor* WarehouseOwner,
@@ -598,7 +616,7 @@ void ALxPlayerController::ServerMoveTreasureChestSlotToBackpack_Implementation(A
 	ULxTreasureChestInteractionComponent* TreasureChestComponent = FindInteractionFeature<ULxTreasureChestInteractionComponent>(
 		*this, TreasureChestOwner, RuntimeNodeIndex, InteractionTreeRevision, ELxInteractionActionType::TreasureChest);
 	const ALxBaseCharacter* CurrentCharacter = Cast<ALxBaseCharacter>(GetPawn());
-	ULxCharacterBackpackModule* BackpackComponent = CurrentCharacter ? CurrentCharacter->GetCharacterBackpackComponent() : nullptr;
+	ULxCharacterDataTransactionComponent* BackpackComponent = CurrentCharacter ? CurrentCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 	if (TreasureChestComponent && BackpackComponent)
 	{
 		TreasureChestComponent->MoveTreasureChestSlotToBackpack(BackpackComponent, TreasureChestSlotIndex, BackpackSlotIndex);
@@ -611,7 +629,7 @@ void ALxPlayerController::ServerRequestChestOpen_Implementation(AActor* ChestOwn
 		*this, ChestOwner, NodeIndex, TreeRevision, ELxInteractionActionType::TreasureChest))
 	{
 		if (const ALxPlayerCharacter* CurrentCharacter = Cast<ALxPlayerCharacter>(GetPawn());
-			CurrentCharacter && Chest->OpenForPlayer(CurrentCharacter->GetPlayerInteractionComponent(), bUseKey)) return;
+			CurrentCharacter && Chest->OpenForPlayer(ULxCharacterDataTransactionComponent::InteractionContext(CurrentCharacter), bUseKey)) return;
 	}
 	ClientChestOpenFailed(ChestOwner, NodeIndex);
 }
@@ -630,7 +648,7 @@ void ALxPlayerController::ServerCloseChest_Implementation(AActor* ChestOwner, in
 	if (ULxInteractionNode* Node = Interactable->FindInteractionNodeByRuntimeIndex(NodeIndex))
 	{
 		if (ULxTreasureChestInteractionComponent* Chest = Cast<ULxTreasureChestInteractionComponent>(Node->GetInteractionFeature()))
-			Chest->CloseForPlayer(CurrentCharacter->GetPlayerInteractionComponent());
+			Chest->CloseForPlayer(ULxCharacterDataTransactionComponent::InteractionContext(CurrentCharacter));
 	}
 }
 
@@ -640,10 +658,10 @@ void ALxPlayerController::ServerBuyTradeSlot_Implementation(AActor* TradeOwner, 
 	ULxTradeContainerInteractionComponent* TradeComponent = FindInteractionFeature<ULxTradeContainerInteractionComponent>(
 		*this, TradeOwner, RuntimeNodeIndex, InteractionTreeRevision, ELxInteractionActionType::TradeContainer);
 	const ALxBaseCharacter* CurrentCharacter = Cast<ALxBaseCharacter>(GetPawn());
-	ULxCharacterDataTransferComponent* DataTransferComponent = CurrentCharacter ? CurrentCharacter->GetCharacterDataTransferComponent() : nullptr;
-	if (TradeComponent && DataTransferComponent)
+	ULxCharacterDataTransactionComponent* Transaction = CurrentCharacter ? CurrentCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	if (TradeComponent && Transaction)
 	{
-		TradeComponent->BuyTradeSlot(TradeComponent->GetTradeSlotAt(TradeSlotIndex), DataTransferComponent);
+		TradeComponent->BuyTradeSlot(TradeComponent->GetTradeSlotAt(TradeSlotIndex), Transaction);
 	}
 }
 
@@ -654,9 +672,9 @@ void ALxPlayerController::ServerBuyTradeSlotCount_Implementation(AActor* TradeOw
 	ULxTradeContainerInteractionComponent* TradeComponent = FindInteractionFeature<ULxTradeContainerInteractionComponent>(
 		*this, TradeOwner, RuntimeNodeIndex, InteractionTreeRevision, ELxInteractionActionType::TradeContainer);
 	const ALxBaseCharacter* CurrentCharacter = Cast<ALxBaseCharacter>(GetPawn());
-	ULxCharacterDataTransferComponent* DataTransfer = CurrentCharacter ? CurrentCharacter->GetCharacterDataTransferComponent() : nullptr;
-	if (TradeComponent && DataTransfer)
-		TradeComponent->BuyTradeSlotCount(TradeComponent->GetTradeSlotAt(TradeSlotIndex), DataTransfer, Count);
+	ULxCharacterDataTransactionComponent* Transaction = CurrentCharacter ? CurrentCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	if (TradeComponent && Transaction)
+		TradeComponent->BuyTradeSlotCount(TradeComponent->GetTradeSlotAt(TradeSlotIndex), Transaction, Count);
 }
 
 void ALxPlayerController::ServerBuyTradeSlotToBackpackSlot_Implementation(AActor* TradeOwner,
@@ -665,14 +683,13 @@ void ALxPlayerController::ServerBuyTradeSlotToBackpackSlot_Implementation(AActor
 	ULxTradeContainerInteractionComponent* TradeComponent = FindInteractionFeature<ULxTradeContainerInteractionComponent>(
 		*this, TradeOwner, RuntimeNodeIndex, InteractionTreeRevision, ELxInteractionActionType::TradeContainer);
 	const ALxBaseCharacter* CurrentCharacter = Cast<ALxBaseCharacter>(GetPawn());
-	ULxCharacterDataTransferComponent* DataTransferComponent = CurrentCharacter ? CurrentCharacter->GetCharacterDataTransferComponent() : nullptr;
-	ULxCharacterBackpackModule* BackpackComponent = CurrentCharacter ? CurrentCharacter->GetCharacterBackpackComponent() : nullptr;
-	if (TradeComponent && DataTransferComponent && BackpackComponent)
+	ULxCharacterDataTransactionComponent* Transaction = CurrentCharacter ? CurrentCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	if (TradeComponent && Transaction)
 	{
 		TradeComponent->BuyTradeSlotToBackpackSlot(
 			TradeComponent->GetTradeSlotAt(TradeSlotIndex),
-			BackpackComponent->GetBackpackSlotAt(BackpackSlotIndex),
-			DataTransferComponent);
+			Transaction->GetBackpackSlotAt(BackpackSlotIndex),
+			Transaction);
 	}
 }
 
@@ -682,11 +699,10 @@ void ALxPlayerController::ServerSellBackpackSlot_Implementation(AActor* TradeOwn
 	ULxTradeContainerInteractionComponent* TradeComponent = FindInteractionFeature<ULxTradeContainerInteractionComponent>(
 		*this, TradeOwner, RuntimeNodeIndex, InteractionTreeRevision, ELxInteractionActionType::TradeContainer);
 	const ALxBaseCharacter* CurrentCharacter = Cast<ALxBaseCharacter>(GetPawn());
-	ULxCharacterDataTransferComponent* DataTransferComponent = CurrentCharacter ? CurrentCharacter->GetCharacterDataTransferComponent() : nullptr;
-	ULxCharacterBackpackModule* BackpackComponent = CurrentCharacter ? CurrentCharacter->GetCharacterBackpackComponent() : nullptr;
-	if (TradeComponent && DataTransferComponent && BackpackComponent)
+	ULxCharacterDataTransactionComponent* Transaction = CurrentCharacter ? CurrentCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	if (TradeComponent && Transaction)
 	{
-		TradeComponent->SellBackpackSlot(BackpackComponent->GetBackpackSlotAt(BackpackSlotIndex), DataTransferComponent);
+		TradeComponent->SellBackpackSlot(Transaction->GetBackpackSlotAt(BackpackSlotIndex), Transaction);
 	}
 }
 
@@ -695,7 +711,7 @@ void ALxPlayerController::ServerExecuteItemTransfer_Implementation(AActor* ItemT
 	ULxItemTransferInteractionComponent* ItemTransferComponent = FindInteractionFeature<ULxItemTransferInteractionComponent>(
 		*this, ItemTransferOwner, RuntimeNodeIndex, InteractionTreeRevision, ELxInteractionActionType::ItemTransfer);
 	const ALxPlayerCharacter* PlayerCharacter = Cast<ALxPlayerCharacter>(GetPawn());
-	ULxPlayerInteractionModule* PlayerInteractionComponent = PlayerCharacter ? PlayerCharacter->GetPlayerInteractionComponent() : nullptr;
+	ULxPlayerInteractionModule* PlayerInteractionComponent = PlayerCharacter ? ULxCharacterDataTransactionComponent::InteractionContext(PlayerCharacter) : nullptr;
 	if (ItemTransferComponent && !ItemTransferComponent->IsRecipe() && PlayerInteractionComponent)
 	{
 		ItemTransferComponent->ExecuteInteraction(PlayerInteractionComponent);
@@ -718,7 +734,7 @@ void ALxPlayerController::ServerCraftRecipe_Implementation(APawn* ExpectedPawn, 
 		? FindInteractionFeature<ULxItemTransferInteractionComponent>(*this, Provider, NodeIndex, TreeRevision,
 			ELxInteractionActionType::ItemTransfer) : nullptr;
 	const bool bSuccess = Recipe && Recipe->IsRecipe()
-		&& Recipe->ExecuteRecipeCraft(CurrentPlayer->GetPlayerInteractionComponent(), Quantity, Message);
+		&& Recipe->ExecuteRecipeCraft(ULxCharacterDataTransactionComponent::InteractionContext(CurrentPlayer), Quantity, Message);
 	ClientRecipeCraftResult(bSuccess, Message);
 }
 
@@ -735,7 +751,7 @@ void ALxPlayerController::ServerLearnProfessionFromNPC_Implementation(AActor* Te
 		*this, Teacher, NodeIndex, TreeRevision, ELxInteractionActionType::LearnProfession))
 	{
 		const auto* CurrentCharacter = Cast<ALxPlayerCharacter>(GetPawn());
-		if (CurrentCharacter) Teaching->ExecuteInteraction(CurrentCharacter->GetPlayerInteractionComponent());
+		if (CurrentCharacter) Teaching->ExecuteInteraction(ULxCharacterDataTransactionComponent::InteractionContext(CurrentCharacter));
 	}
 }
 
@@ -743,7 +759,7 @@ void ALxPlayerController::ServerReadProfessionBook_Implementation(int32 Backpack
 {
 	const auto* CurrentCharacter = Cast<ALxPlayerCharacter>(GetPawn());
 	if (!CurrentCharacter) return;
-	ULxCharacterBackpackModule* Backpack = CurrentCharacter->GetCharacterBackpackComponent();
+	ULxCharacterDataTransactionComponent* Backpack = CurrentCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	ULxItemSlotData* Slot = Backpack ? Backpack->GetBackpackSlotAt(BackpackSlotIndex) : nullptr;
 	const ULxConsumable* Book = Slot && Slot->IsValid() ? Cast<ULxConsumable>(Slot->GetItem()) : nullptr;
 	if (Book && Book->IsProfessionBook() && Slot->GetItem()->ItemIDTag() == ExpectedItem) Slot->ItemUse();
@@ -752,22 +768,33 @@ void ALxPlayerController::ServerReadProfessionBook_Implementation(int32 Backpack
 void ALxPlayerController::ServerUseBackpackConsumable_Implementation(int32 BackpackSlotIndex, FGameplayTag ExpectedItem)
 {
 	const auto* CurrentPlayer = Cast<ALxPlayerCharacter>(GetPawn());
-	ULxCharacterBackpackModule* Backpack = CurrentPlayer ? CurrentPlayer->GetCharacterBackpackComponent() : nullptr;
+	ULxCharacterDataTransactionComponent* Backpack = CurrentPlayer ? CurrentPlayer->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 	ULxItemSlotData* Slot = Backpack ? Backpack->GetBackpackSlotAt(BackpackSlotIndex) : nullptr;
 	const ULxConsumable* Item = Slot && Slot->IsValid() ? Cast<ULxConsumable>(Slot->GetItem()) : nullptr;
-	if (Item && !Item->IsProfessionBook() && Slot->GetItem()->ItemIDTag() == ExpectedItem) Slot->ItemUse();
+	if (!Slot || !Slot->IsValid() || Slot->GetItem()->ItemIDTag() != ExpectedItem) return;
+	// 次元行囊复用背包使用请求，其他装备仍由各自装备槽处理。
+	const bool bSatchel = Cast<ULxEquipment>(Slot->GetItem()) && ExpectedItem.GetTagName() == TEXT("物品.装备.背包扩展");
+	if ((Item && !Item->IsProfessionBook()) || bSatchel) Slot->ItemUse();
 }
 
-void ALxPlayerController::ServerTriggerMechanism_Implementation(AActor* MechanismOwner, int32 RuntimeNodeIndex, int32 InteractionTreeRevision)
+void ALxPlayerController::ServerTriggerMechanism_Implementation(ULxInteractableComponent* Mechanism, int32 RuntimeNodeIndex, int32 InteractionTreeRevision)
 {
 	ULxTriggerMechanismInteractionComponent* TriggerMechanismComponent = FindInteractionFeature<ULxTriggerMechanismInteractionComponent>(
-		*this, MechanismOwner, RuntimeNodeIndex, InteractionTreeRevision, ELxInteractionActionType::TriggerMechanism);
+		*this, IsValid(Mechanism) ? Mechanism->GetOwner() : nullptr, RuntimeNodeIndex, InteractionTreeRevision,
+		ELxInteractionActionType::TriggerMechanism, Mechanism);
 	const ALxPlayerCharacter* PlayerCharacter = Cast<ALxPlayerCharacter>(GetPawn());
-	ULxPlayerInteractionModule* PlayerInteractionComponent = PlayerCharacter ? PlayerCharacter->GetPlayerInteractionComponent() : nullptr;
+	ULxPlayerInteractionModule* PlayerInteractionComponent = PlayerCharacter ? ULxCharacterDataTransactionComponent::InteractionContext(PlayerCharacter) : nullptr;
 	if (TriggerMechanismComponent && PlayerInteractionComponent)
 	{
 		TriggerMechanismComponent->TriggerMechanism(PlayerInteractionComponent);
 	}
+}
+
+void ALxPlayerController::ClientShowQuestNotice_Implementation(const FText& Title, const FText& Message)
+{
+	auto* Local = ULxLocalPlayerSubsystem::GetFromLocalPlayer(GetLocalPlayer());
+	auto* Manager = Local ? Local->GetUIManager() : nullptr;
+	if (auto* Dialog = Manager ? Manager->CreateQuestDialog() : nullptr) Dialog->OpenQuestNotice(Title, Message);
 }
 
 void ALxPlayerController::ServerExecuteQuestInteraction_Implementation(
@@ -778,7 +805,7 @@ void ALxPlayerController::ServerExecuteQuestInteraction_Implementation(
 			*this, QuestOwner, RuntimeNodeIndex, InteractionTreeRevision, ELxInteractionActionType::Quest);
 	const ALxPlayerCharacter* PlayerCharacter = Cast<ALxPlayerCharacter>(GetPawn());
 	ULxPlayerInteractionModule* PlayerInteractionComponent = PlayerCharacter
-		? PlayerCharacter->GetPlayerInteractionComponent()
+		? ULxCharacterDataTransactionComponent::InteractionContext(PlayerCharacter)
 		: nullptr;
 	if (QuestInteractionComponent && PlayerInteractionComponent
 		&& (ExpectedHint == ELxQuestHint::Available || ExpectedHint == ELxQuestHint::ReadyToSubmit)
@@ -808,8 +835,8 @@ void ALxPlayerController::OnUnPossess()
 	// 先在仍拥有旧角色时由权威端结束施法，避免切换角色后旧角色继续供能或维持伤害。
 	if (HasAuthority())
 		if (ALxBaseCharacter* PreviousCharacter = Cast<ALxBaseCharacter>(GetPawn()))
-			if (ULxSkillCastModule* Casting = PreviousCharacter->GetSkillCastComponent())
-				Casting->CancelCurrentSkillRelease();
+			if (ULxCharacterDataTransactionComponent* Casting = PreviousCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>())
+				Casting->CancelManagedCast();
 	Super::OnUnPossess();
 	m_pCurrentCharacter = nullptr;
 	if (ULxLocalPlayerSubsystem* LocalPlayerSubsystem = GET_LOCAL_PLAYER_SYSTEM())

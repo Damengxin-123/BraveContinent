@@ -5,7 +5,7 @@
 #include "LxUIManagementObject.generated.h"
 
 class ALxPlayerController;
-class ULxCharacterDataTransferComponent;
+class ULxCharacterDataTransactionComponent;
 class ULxUIBaseObject;
 class ULxUIManager;
 
@@ -24,9 +24,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category="UI管理对象", DisplayName="设置玩家控制器")
 	virtual void SetPlayerController(ALxPlayerController* InPlayerController);
 
-	/** 设置角色数据中转组件，并刷新该管理对象持有的 UI。 */
-	UFUNCTION(BlueprintCallable, Category="UI管理对象", DisplayName="设置角色数据中转组件")
-	virtual void SetCharacterDataTransferComponent(ULxCharacterDataTransferComponent* InCharacterDataTransferComponent);
+	/** 设置角色数据事务接口组件，并刷新该管理对象持有的 UI。 */
+	UFUNCTION(BlueprintCallable, Category="UI管理对象", DisplayName="设置角色数据事务接口组件")
+	virtual void SetCharacterDataTransferComponent(UPARAM(DisplayName="角色数据事务接口") ULxCharacterDataTransactionComponent* InCharacterDataTransferComponent);
 
 	/** 刷新当前管理对象负责的全部 UI。 */
 	UFUNCTION(BlueprintCallable, Category="UI管理对象", DisplayName="刷新管理的UI")
@@ -52,7 +52,7 @@ protected:
 	UPROPERTY(Transient, BlueprintReadOnly, Category="UI管理对象", DisplayName="玩家控制器")
 	TObjectPtr<ALxPlayerController> PlayerController = nullptr;
 
-	/** 当前角色的数据中转组件。 */
-	UPROPERTY(Transient, BlueprintReadOnly, Category="UI管理对象", DisplayName="角色数据中转组件")
-	TObjectPtr<ULxCharacterDataTransferComponent> CharacterDataTransferComponent = nullptr;
+	/** 当前控制角色绑定的事务接口。 */
+	UPROPERTY(Transient, BlueprintReadOnly, Category="UI管理对象", DisplayName="角色数据事务接口组件")
+	TObjectPtr<ULxCharacterDataTransactionComponent> CharacterDataTransferComponent = nullptr;
 };

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxAccountLoginWidget.generated.h"
 
 class UButton;
@@ -10,9 +10,23 @@ class ULxAccountSyncSubsystem;
 
 /** 登录逻辑基类，界面布局由项目蓝图承载。 */
 UCLASS(Blueprintable, DisplayName="账号登录界面")
-class LXARPG_API ULxAccountLoginWidget : public UUserWidget
+class LXARPG_API ULxAccountLoginWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
+
+private:
+	/** 登录服务最后报告的文本。 */
+	FText LoginStatusSnapshot;
+	/** 当前登录流程可再次提交。 */
+	bool bCanSubmitSnapshot = false;
+	/** 登录服务当前提供测试入口。 */
+	bool bCanTestLoginSnapshot = false;
+
+
+private:
+	/** 根据账号模块当前的登录状态刷新按钮和提示。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
 
 protected:
 	/** 绑定表单和登录状态通知。 */

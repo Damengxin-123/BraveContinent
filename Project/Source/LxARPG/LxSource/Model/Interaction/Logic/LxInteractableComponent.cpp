@@ -1,4 +1,8 @@
 #include "LxInteractableComponent.h"
+#include "LxSource/World/InteractionObjects/LxBuildingLeafInteraction.h"
+#include "LxSource/World/InteractionObjects/LxPlayerBuilding.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "LxARPG/LxSource/Model/Interaction/DataType/LxInteractionTreeAsset.h"
 #include "LxARPG/LxSource/Systems/SaveSystem/LxInteractionSaveComponent.h"
 
@@ -163,7 +167,10 @@ void ULxInteractableComponent::RefreshAssetInteractionRange()
 			AssetInteractionRange->SetGenerateOverlapEvents(!bPlayerDrivenRangeDetection);
 			AssetInteractionRange->SetCanEverAffectNavigation(false);
 			AssetInteractionRange->SetHiddenInGame(true);
-			if (GetOwner()->GetRootComponent()) AssetInteractionRange->SetupAttachment(GetOwner()->GetRootComponent());
+			const auto* Panel = Cast<ULxBuildingLeafInteraction>(this);
+			USceneComponent* Anchor = Panel ? Panel->GetFrame() : GetOwner()->GetRootComponent();
+			if (Anchor) AssetInteractionRange->SetupAttachment(Anchor);
+			else if (Panel) return;
 			else GetOwner()->SetRootComponent(AssetInteractionRange);
 			AssetInteractionRange->RegisterComponent();
 		}
@@ -668,6 +675,29 @@ bool ULxInteractableComponent::IsActorInsidePassiveRange(const AActor* Actor) co
     const ACharacter* Character = Cast<ACharacter>(Actor);
     const UCapsuleComponent* Capsule = Character ? Character->GetCapsuleComponent() : nullptr;
     if (!Capsule || !Capsule->IsRegistered() || !Capsule->IsQueryCollisionEnabled()) return false;
+    // 场景门窗与住宅门窗共用活动扇距离，排除固定框架及铰链原点的影响。
+    if (const auto* Panel = Cast<ULxBuildingLeafInteraction>(this))
+    {
+        if (!ALxHingedWindow::IsLeafInReach(Panel->Leaf, Character->GetActorLocation())) return false;
+    }
+    else if (const auto* Window = Cast<ALxHingedWindow>(GetOwner()))
+    {
+        if (!Window->IsWithinLeafRange(Character->GetActorLocation())) return false;
+    }
+    else if (GetOwner() && Cast<ALxPlayerBuilding>(GetOwner()->GetOwner()))
+    {
+        double Best = TNumericLimits<double>::Max();
+        TInlineComponentArray<UStaticMeshComponent*> Meshes(GetOwner());
+        for (const auto* Mesh : Meshes)
+            if (Mesh->GetStaticMesh() && Mesh->IsVisible())
+            {
+                const auto& Transform=Mesh->GetComponentTransform();
+                const FVector Local=Transform.InverseTransformPosition(Character->GetActorLocation());
+                const FVector Closest=Mesh->GetStaticMesh()->GetBoundingBox().GetClosestPointTo(Local);
+                Best=FMath::Min(Best,FVector::DistSquared(Transform.TransformPosition(Closest),Character->GetActorLocation()));
+            }
+        if (Best > FMath::Square(100.00)) return false;
+    }
     // 消除玩家胶囊半径和盒体对角线造成的提前触发。
     if (const auto* Npc = GetInteractionNpc(GetOwner()))
     {

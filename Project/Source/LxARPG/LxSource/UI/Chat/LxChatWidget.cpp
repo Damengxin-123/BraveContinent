@@ -1,5 +1,10 @@
 #include "LxChatWidget.h"
 
+#include "Blueprint/WidgetBlueprintLibrary.h"
+#include "Components/Button.h"
+#include "Components/EditableTextBox.h"
+#include "TimerManager.h"
+#include "LxARPG/LxSource/UI/Manager/LxUIManager.h"
 #include "LxARPG/LxSource/Model/Chat/Logic/LxPlayerChatComponent.h"
 #include "LxARPG/LxSource/Model/Style/RichText/LxRichTextStyleTypes.h"
 #include "LxARPG/LxSource/Player/Controllers/LxPlayerController.h"
@@ -9,12 +14,58 @@ void ULxChatWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 	BindOwningPlayerChatComponent();
+	if (UButton* Close = Cast<UButton>(GetWidgetFromName(TEXT("关闭聊天"))))
+		Close->OnClicked.AddUniqueDynamic(this, &ThisClass::CloseChat);
 }
 
 void ULxChatWidget::NativeDestruct()
 {
 	UnbindPlayerChatComponent();
+	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(MessageTimeout);
+	bComposing = false;
 	Super::NativeDestruct();
+}
+
+bool ULxChatWidget::BeginChatInput()
+{
+	UEditableTextBox* Input = Cast<UEditableTextBox>(GetWidgetFromName(TEXT("文本输入框")));
+	if (!Input || !GetOwningPlayer()) return false;
+	bComposing = true;
+	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(MessageTimeout);
+	SetVisibility(ESlateVisibility::Visible);
+	if (ULxUIManager* Manager = GetOwningUIManager()) Manager->RefreshCursorState();
+	Input->SetUserFocus(GetOwningPlayer());
+	return true;
+}
+
+bool ULxChatWidget::HasChatInputFocus() const
+{
+	const UWidget* Input = GetWidgetFromName(TEXT("文本输入框"));
+	APlayerController* Player = GetOwningPlayer();
+	return Input && IsVisible() && Player && (Input->HasUserFocus(Player) || Input->HasUserFocusedDescendants(Player));
+}
+
+void ULxChatWidget::CloseChat()
+{
+	const bool bRestoreFocus = IsComposing();
+	bComposing = false;
+	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(MessageTimeout);
+	SetVisibility(ESlateVisibility::Collapsed);
+	if (ULxUIManager* Manager = GetOwningUIManager()) Manager->RefreshCursorState();
+	if (bRestoreFocus) UWidgetBlueprintLibrary::SetFocusToGameViewport();
+}
+
+void ULxChatWidget::RestartMessageTimeout()
+{
+	if (UWorld* World = GetWorld())
+		World->GetTimerManager().SetTimer(MessageTimeout, this, &ThisClass::HandleMessageTimeout, 8.00f, false);
+}
+
+void ULxChatWidget::HandleMessageTimeout()
+{
+	if (bComposing) return;
+	if (HasChatInputFocus()) RestartMessageTimeout();
+	else CloseChat();
 }
 
 void ULxChatWidget::SetPlayerChatComponent(ULxPlayerChatComponent* InPlayerChatComponent)
@@ -49,7 +100,15 @@ bool ULxChatWidget::SendChatInputText(const FText& InMessageText)
 		return false;
 	}
 
-	return PlayerChatComponent->SubmitPlayerChatMessage(InMessageText);
+	const bool bSent = PlayerChatComponent->SubmitPlayerChatMessage(InMessageText);
+	if (bSent && IsComposing())
+	{
+		bComposing = false;
+		UWidgetBlueprintLibrary::SetFocusToGameViewport();
+		if (ULxUIManager* Manager = GetOwningUIManager()) Manager->RefreshCursorState();
+		RestartMessageTimeout();
+	}
+	return bSent;
 }
 
 void ULxChatWidget::SubmitPlayerChatMessage(const FText& InMessageText)
@@ -81,33 +140,44 @@ void ULxChatWidget::ClearLocalChatMessages()
 		return;
 	}
 
-	ChatMessageUIDataList.Reset();
-	OnChatMessageListUpdated(ChatMessageUIDataList);
+	bHasNewMessage = false;
+	HandleChatMessageListChanged({});
 }
 
 void ULxChatWidget::HandleChatMessageReceived(const FLxChatMessageData& InMessageData)
 {
-	ULxUITextData* MessageUIData = BuildChatMessageUIData(InMessageData, ChatMessageUIDataList.Num() % 2 == 0);
-	if (MessageUIData)
-	{
-		ChatMessageUIDataList.Add(MessageUIData);
-		OnChatMessageAdded(MessageUIData);
-	}
+	// 聊天组件随后广播含这条消息的完整快照，由同一次刷新发布列表。
+	bHasNewMessage = true;
 }
 
 void ULxChatWidget::HandleChatMessageListChanged(const TArray<FLxChatMessageData>& InMessageList)
 {
-	ChatMessageUIDataList.Reset();
-	ChatMessageUIDataList.Reserve(InMessageList.Num());
-
-	for (int32 Index = 0; Index < InMessageList.Num(); ++Index)
+	MessageSnapshot = InMessageList;
+	if (bHasNewMessage && !MessageSnapshot.IsEmpty())
 	{
-		if (ULxUITextData* MessageUIData = BuildChatMessageUIData(InMessageList[Index], Index % 2 == 0))
+		SetVisibility(ESlateVisibility::Visible);
+		if (!bComposing) RestartMessageTimeout();
+	}
+	RequestUIRefresh();
+}
+
+void ULxChatWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	ChatMessageUIDataList.Reset();
+	ChatMessageUIDataList.Reserve(MessageSnapshot.Num());
+
+	for (int32 Index = 0; Index < MessageSnapshot.Num(); ++Index)
+	{
+		if (ULxUITextData* MessageUIData = BuildChatMessageUIData(MessageSnapshot[Index], Index % 2 == 0))
 		{
 			ChatMessageUIDataList.Add(MessageUIData);
 		}
 	}
 
+	const bool bNotifyNewMessage = bHasNewMessage && !ChatMessageUIDataList.IsEmpty();
+	bHasNewMessage = false;
+	if (bNotifyNewMessage) OnChatMessageAdded(ChatMessageUIDataList.Last());
 	OnChatMessageListUpdated(ChatMessageUIDataList);
 }
 

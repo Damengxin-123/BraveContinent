@@ -1,4 +1,5 @@
 #include "LxBattleSkillUnits.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -10,7 +11,7 @@
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 #include "LxSource/Player/Characters/LxBaseCharacter.h"
-#include "LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
+#include "LxSource/Model/Tags/LxAttributeEntryTags.h"
 #include "LxSource/Model/Skill/Logic/SkillUnitComponent/LxSkillDetectionComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
@@ -28,11 +29,11 @@ void ULxSkillMovementRestriction::GetLifetimeReplicatedProps(TArray<FLifetimePro
 
 void ULxSkillMovementRestriction::RefreshSpeed()
 {
-    if (auto *Attributes = GetOwner()->FindComponentByClass<ULxCharacterAttributeComponent>())
+    if (auto *Attributes = GetOwner()->FindComponentByClass<ULxCharacterDataTransactionComponent>())
         Attributes->RefreshCharacterMovementSpeed();
 }
 
-void ULxSkillMovementRestriction::Apply(ACharacter *Target, bool bRoot)
+void ULxSkillMovementRestriction::Apply(ACharacter *Target, bool bRoot, float SlowFactor, float SlowSeconds)
 {
     if (!Target || !Target->HasAuthority())
         return;
@@ -47,7 +48,7 @@ void ULxSkillMovementRestriction::Apply(ACharacter *Target, bool bRoot)
     if (bRoot)
         Control->RootUntil = Now + 2.50;
     else
-        Control->SlowUntil = Now + 2.00;
+        Control->SlowExpiries.Add(FMath::Clamp(SlowFactor, 0.00f, 1.00f), Now + FMath::Max(SlowSeconds, 0.01f));
     Control->UpdateTimers();
 }
 
@@ -68,11 +69,16 @@ void ULxSkillMovementRestriction::ApplyHaste(ACharacter* Target, float Bonus, fl
 void ULxSkillMovementRestriction::UpdateTimers()
 {
     const double Now = GetWorld()->GetTimeSeconds();
-    Factor = RootUntil > Now ? 0.00f : (SlowUntil > Now ? 0.50f : 1.00f);
+    Factor = RootUntil > Now ? 0.00f : 1.00f;
     float Bonus = 0.00f;
     double End = TNumericLimits<double>::Max();
     if (RootUntil > Now) End = RootUntil;
-    if (SlowUntil > Now) End = FMath::Min(End, SlowUntil);
+    for (auto It = SlowExpiries.CreateIterator(); It; ++It)
+    {
+        if (It.Value() <= Now) { It.RemoveCurrent(); continue; }
+        Factor = FMath::Min(Factor, It.Key());
+        End = FMath::Min(End, It.Value());
+    }
     for (auto It = HasteExpiries.CreateIterator(); It; ++It)
     {
         if (It.Value() <= Now) { It.RemoveCurrent(); continue; }
@@ -161,9 +167,80 @@ void ALxBattleFieldUnit::ReactToHit(ALxSkillUnitActor *, const FLxSkillUnitResul
         if (Action == ELxBattleFieldAction::Shield || Action == ELxBattleFieldAction::Slam)
         {
             const FVector Push = GetActorForwardVector().GetSafeNormal2D();
-            Target->LaunchCharacter(Push * (Action == ELxBattleFieldAction::Shield ? 650.00 : 180.00) + FVector(0, 0, 200),
+            if (auto* Data = Target->FindComponentByClass<ULxCharacterDataTransactionComponent>())
+                Data->LaunchByVelocity(Push * (Action == ELxBattleFieldAction::Shield ? 6.50 : 1.80) + FVector(0.00, 0.00, 2.00),
                                     true, true);
         }
+    }
+}
+
+void ALxLightningRayUnit::EmitHammerChain(ALxBaseCharacter& Caster, const FLxSkillUnitResult& Hit)
+{
+    UWorld* World = Caster.GetWorld();
+    const auto* Faction = Caster.FindComponentByClass<ULxCharacterDataTransactionComponent>();
+    if (!Caster.HasAuthority() || !World || !Faction || Hit.HitTargets.IsEmpty() || !IsValid(Hit.HitTargets[0])) return;
+
+    TSet<AActor*> Touched;
+    for (AActor* Target : Hit.HitTargets) Touched.Add(Target);
+    AActor* Origin = Hit.HitTargets[0];
+    for (int32 Hop = 0; Hop < 2; ++Hop)
+    {
+        if (!IsValid(Origin)) break;
+        const FVector Start = Origin->GetActorLocation();
+        TArray<FOverlapResult> Overlaps;
+        World->OverlapMultiByObjectType(Overlaps, Start, FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn),
+            FCollisionShape::MakeSphere(600.00f));
+        ALxBaseCharacter* Next = nullptr;
+        double Closest = FMath::Square(600.00);
+        for (const FOverlapResult& Overlap : Overlaps)
+        {
+            auto* Candidate = Cast<ALxBaseCharacter>(Overlap.GetActor());
+            const auto* Attributes = IsValid(Candidate) ? Candidate->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+            if (!Attributes || Candidate == &Caster || Touched.Contains(Candidate) || Candidate->IsInvulnerable()
+                || !Attributes->IsCharacterAlive()
+                || Faction->GetCharacterFactionRelation(Candidate) != ELxCharacterFactionRelation::Hostile) continue;
+            const FVector End = Candidate->GetActorLocation();
+            const double Distance = FVector::DistSquared(Start, End);
+            if (Distance >= Closest) continue;
+            FCollisionQueryParams Query(SCENE_QUERY_STAT(HammerLightning), true, &Caster);
+            Query.AddIgnoredActor(Origin);
+            Query.AddIgnoredActor(Candidate);
+            if (World->LineTraceTestByChannel(Start, End, ECC_Visibility, Query)) continue;
+            Next = Candidate;
+            Closest = Distance;
+        }
+        if (!Next) break;
+
+        FLxEffectPackage Source, Out;
+        Source.SourceContext.SourceActor = &Caster;
+        Source.SourceContext.SourceObject = &Caster;
+        Source.SourceContext.SourceType = ELxEffectPackageSource::Equipment;
+        Source.ApplyPolicy = ELxEffectPackageApplyPolicy::Instant;
+        auto& Damage = Source.DamageEffects.AddDefaulted_GetRef();
+        Damage.TargetAttributeIDTag = LxTag_Attribute_Resource_Health;
+        Damage.DamageValue = Hop == 0 ? 24.00f : 16.00f;
+        auto& Value = Damage.DamageValues.AddDefaulted_GetRef();
+        Value.DamageTypeTag = FGameplayTag::RequestGameplayTag(TEXT("通用效果.伤害效果.雷霆伤害"));
+        Value.DamageValue = Damage.DamageValue;
+        const FVector Segment = Next->GetActorLocation() - Start;
+        if (Caster.FindComponentByClass<ULxCharacterDataTransactionComponent>()->BuildOutgoingEffectPackage(Source, Next, Out))
+            Caster.FindComponentByClass<ULxCharacterDataTransactionComponent>()->SendEffectPackageToTarget(Out, Next);
+
+        const FTransform Transform(Segment.Rotation(), Start);
+        auto* Arc = World->SpawnActorDeferred<ALxLightningRayUnit>(ALxLightningRayUnit::StaticClass(), Transform,
+            &Caster, &Caster, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+        if (Arc)
+        {
+            Arc->SetAutoActivateSkillUnit(false);
+            Arc->FinishSpawning(Transform);
+            FLxSkillRaySpec Visual;
+            // 现有雷弧胶囊的长度为 18.00 米，按两目标间的实际距离缩放表现。
+            Visual.RayLengthMultiplier = static_cast<float>(Segment.Size() / 1800.00);
+            Arc->InitializeRayParameters(Visual);
+            Arc->SetLifeSpan(0.30f);
+        }
+        Touched.Add(Next);
+        Origin = Next;
     }
 }
 

@@ -1,10 +1,10 @@
 #include "LxNpcQuestMarkerComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "Components/CapsuleComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/GameInstance.h"
 #include "GameFramework/PlayerController.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxInteractableComponent.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxInteractionNode.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxQuestInteractionComponent.h"
@@ -82,7 +82,7 @@ void ULxNpcQuestMarkerComponent::RefreshHint()
 		const auto* Player = Data ? Cast<ALxPlayerCharacter>(Data->GetOwner()) : nullptr;
 		if (Player && Player->GetWorld() == GetWorld())
 		{
-			ULxPlayerInteractionModule* PlayerInteraction = Player->GetPlayerInteractionComponent();
+			ULxPlayerInteractionModule* PlayerInteraction = ULxCharacterDataTransactionComponent::InteractionContext(Player);
 			for (const ULxInteractionActionComponentBase* Feature : Source->GetInteractionFeatures())
 			{
 				const auto* Quest = Cast<ULxQuestInteractionComponent>(Feature);

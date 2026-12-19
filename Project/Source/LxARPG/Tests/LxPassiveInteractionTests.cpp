@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "LxARPG/Tests/Support/LxCharacterTestAccess.h"
 #include "UObject/Script.h"
 #include "Engine/World.h"
 #include "Engine/OverlapResult.h"
@@ -25,7 +26,7 @@ bool FLxPassiveInteractionTest::RunTest(const FString& Parameters)
     Provider->SetInteractionRangeColliders({Near,Far});
     ALxPlayerCharacter* Player=World->SpawnActor<ALxPlayerCharacter>();
     Player->SetActorLocation(FVector::ZeroVector);
-    auto* Module=Player->GetPlayerInteractionComponent();
+    auto* Module=FLxCharacterTestAccess::Interaction(Player);
     TestNotNull(TEXT("玩家交互模块"),Module);
     TestFalse(TEXT("目标不生成自动重叠事件"),Near->GetGenerateOverlapEvents());
     TestTrue(TEXT("目标只用于查询"),Near->GetCollisionEnabled()==ECollisionEnabled::QueryOnly);

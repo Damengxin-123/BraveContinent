@@ -1,37 +1,28 @@
 #include "LxPlayerControlComponent.h"
+#include "LxARPG/LxSource/Model/Input/DataType/LxInputActionConfig.h"
+#include "GameFramework/PlayerController.h"
 
-ULxPlayerControlComponent::ULxPlayerControlComponent()
+void ULxPlayerControlComponent::Listen(ELxInputActionID Action)
 {
-	PrimaryComponentTick.bCanEverTick = true;
-	PrimaryComponentTick.TickGroup = TG_PostUpdateWork;
-	MoveInputModule = CreateDefaultSubobject<ULxPlayerMoveInputModule>(TEXT("玩家移动输入模块"));
-	AimModule = CreateDefaultSubobject<ULxPlayerAimModule>(TEXT("玩家瞄准模块"));
-	InteractionModule = CreateDefaultSubobject<ULxPlayerInteractionModule>(TEXT("玩家交互模块"));
+	if (Actions.Contains(Action)) return;
+	TScriptInterface<ILxInputReceiveInterface> Receiver;
+	Receiver.SetObject(this);
+	Receiver.SetInterface(this);
+	LxInputActionConfig::RegisterInputReceive(Action, Receiver);
+	Actions.Add(Action);
 }
 
-void ULxPlayerControlComponent::BaseComponentInitialize()
+void ULxPlayerControlComponent::HandleInputValue(ELxInputActionID Action, FLxInputValue Value)
 {
-	// 角色 BeginPlay 时可能尚未被玩家控制器占有；OnPossess 后必须允许再次刷新模块输入监听。
-	// 各模块的输入注册本身会去重，因此重复初始化不会产生重复回调。
-	if (MoveInputModule) MoveInputModule->InitializeModule(this);
-	if (AimModule) AimModule->InitializeModule(this);
-	if (InteractionModule) InteractionModule->InitializeModule(this);
+	const auto* Pawn = Cast<APawn>(GetOwner());
+	const auto* PC = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
+	if (PC && PC->GetLocalPlayer() && Actions.Contains(Action)) OnInput.Broadcast(Action, Value);
 }
 
-void ULxPlayerControlComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+void ULxPlayerControlComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
-	if (InteractionModule) InteractionModule->ShutdownModule();
-	if (AimModule) AimModule->ShutdownModule();
-	if (MoveInputModule) MoveInputModule->ShutdownModule();
-	Super::EndPlay(EndPlayReason);
-}
-
-void ULxPlayerControlComponent::TickComponent(const float DeltaTime, const ELevelTick TickType,
-	FActorComponentTickFunction* ThisTickFunction)
-{
-	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
-	if (AimModule)
-	{
-		AimModule->TickModule(DeltaTime);
-	}
+	for (auto Id : Actions) LxInputActionConfig::UnregisterInputReceive(Id, this);
+	Actions.Reset();
+	OnInput.Clear();
+	Super::EndPlay(Reason);
 }

@@ -1,4 +1,5 @@
 #include "LxMigrationAssetLibrary.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "Animation/AnimSequence.h"
 #include "AnimSequenceLevelSequenceLink.h"
 #include "Engine/SkeletalMesh.h"
@@ -6,15 +7,15 @@
 #include "UObject/SavePackage.h"
 #include "UObject/UObjectHash.h"
 #include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/Systems/SaveSystem/LxCharacterSaveComponent.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
 
 bool ULxMigrationAssetLibrary::CheckSkillShortcutReference(ALxPlayerCharacter* Player, int32 SkillIndex, int32 ShortcutIndex)
 {
-    if (!Player || !Player->GetCharacterDataTransferComponent() || !Player->GetCharacterSaveComponent()) return false;
+    auto* Data = Player ? Player->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+    if (!Data || !Player->GetCharacterSaveComponent()) return false;
     TArray<ULxItemSlotData*> Skills;
-    Player->GetCharacterDataTransferComponent()->GetAllSkillBackpackSlots(Skills);
+    Data->GetAllSkillItemSlots(Skills);
     if (!Skills.IsValidIndex(SkillIndex) || !Skills[SkillIndex] || !Skills[SkillIndex]->GetItem()) return false;
     ULxItemSlotData* Shortcut=Player->GetCharacterSaveComponent()->GetShortcutSlot(ShortcutIndex);
     if (!Shortcut) return false;

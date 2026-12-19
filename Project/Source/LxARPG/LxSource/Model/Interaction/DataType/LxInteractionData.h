@@ -111,6 +111,9 @@ struct LXARPG_API FLxInteractionRequirement
 	/** 每项检查一个任务的允许状态，并按生效方式与其他类别条件组合。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="交互|需求", DisplayName="任务状态限制")
 	TArray<FLxInteractionQuestRequirement> RequiredQuests;
+	/** 仅在交互对象所在位置处于雷暴时开放该项操作。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="交互|需求", DisplayName="需要当地雷暴")
+	bool bRequiresThunderstorm = false;
 
 	/** 加载旧资产时，将旧物品列表和状态容器迁移为必要条件，并清空旧数据。 */
 	void PostSerialize(const FArchive& Ar);
@@ -378,6 +381,10 @@ struct FLxQuestInteractionConfig
 	/** 连续领取和提交一组委托时，操作后继续显示同级选项。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="交互|任务", DisplayName="保留任务列表")
 	bool bKeepQuestList = false;
+
+	/** 点按机关等单次操作，可直接提交已经达标的对话任务。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="交互|任务", DisplayName="接取后自动提交对话任务")
+	bool bSubmitDialogueOnAccept = false;
 
 	/** 当前交互节点引用的任务系列标签ID。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="交互|任务", DisplayName="任务系列ID", meta=(Categories="任务"))

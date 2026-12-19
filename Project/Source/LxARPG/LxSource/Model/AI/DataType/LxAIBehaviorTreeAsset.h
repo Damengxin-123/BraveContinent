@@ -217,7 +217,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="分析能力", meta=(DisplayName="分析能力", ShowOnlyInnerProperties))
 	FLxAIAnalysisConfig Analysis;
 
-	/** 仅保留旧资产序列化数据；运行时统一使用角色运动组件中的配置。 */
+	/** 为旧资产保留序列化字段。运行时使用移动控制组件中的配置。 */
 	UPROPERTY(meta=(DisplayName="旧版运动配置"))
 	FLxAIMovementConfig Movement;
 

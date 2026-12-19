@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxUITitleBarWidget.generated.h"
 
 class ULxUIBaseObject;
@@ -10,7 +10,7 @@ class UTextBlock;
 
 /** 通用界面标题栏控件，负责把拖动和关闭操作转发给目标 UI。 */
 UCLASS(Blueprintable, BlueprintType, meta=(DisplayName="界面标题栏控件"))
-class LXARPG_API ULxUITitleBarWidget : public UUserWidget
+class LXARPG_API ULxUITitleBarWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
 

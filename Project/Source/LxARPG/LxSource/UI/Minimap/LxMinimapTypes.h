@@ -64,6 +64,10 @@ struct LXARPG_API FLxMinimapMarker
     /** 只有任务处于该状态时显示，例如进行中或可提交。 */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="HUD|小地图|任务", meta=(DisplayName="要求任务状态", EditCondition="bFilterByQuestState", EditConditionHides))
     ELxQuestRuntimeState RequiredQuestState = ELxQuestRuntimeState::InProgress;
+
+    /** 未接取的目标仅在前置条件已满足时显示，供路线与支线指引使用。 */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="HUD|小地图|任务", meta=(DisplayName="仅在可接取时显示", EditCondition="bFilterByQuestState", EditConditionHides))
+    bool bRequireAvailableQuest = false;
 };
 
 /** 已投影到圆形地图上的标记，不依赖具体界面像素尺寸。 */

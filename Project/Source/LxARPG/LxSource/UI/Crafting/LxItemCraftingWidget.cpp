@@ -1,10 +1,10 @@
 #include "LxItemCraftingWidget.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "Components/Button.h"
 #include "Components/EditableTextBox.h"
 #include "Components/ScrollBox.h"
 #include "Components/TextBlock.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxItemTransferInteractionComponent.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
 #include "LxARPG/LxSource/Model/PlayerControl/Logic/LxPlayerInteractionModule.h"
@@ -98,7 +98,7 @@ void ULxItemCraftingWidget::SetCraftingPlayer(ULxPlayerInteractionModule* Player
 	if (Controller.IsValid()) Controller->OnRecipeCraftCompleted.RemoveAll(this);
 	CraftingPlayer = Player;
 	const ALxPlayerCharacter* Character = Player ? Player->GetPlayerCharacter() : nullptr;
-	Inventory = Character ? Character->GetCharacterDataTransferComponent() : nullptr;
+	Inventory = Character ? Character->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 	Controller = Player ? Cast<ALxPlayerController>(GetOwningPlayer()) : nullptr;
 	if (Player) Player->OnCurrentInteractionOptionsUpdated.AddUObject(this, &ULxItemCraftingWidget::HandleOptionsChanged);
 	if (Inventory.IsValid()) Inventory->OnBackpackItemChanged.AddUObject(this, &ULxItemCraftingWidget::HandleBackpackChanged);
@@ -119,29 +119,7 @@ ULxItemCraftingRowWidget* ULxItemCraftingWidget::GetRow(UScrollBox* List, int32 
 
 void ULxItemCraftingWidget::RefreshCrafting()
 {
-	if (!CraftingPlayer.IsValid() || !RowClass || !RecipeList) return;
-	Recipes.Reset();
-	for (ULxItemTransferInteractionComponent* Recipe : CraftingPlayer->GetCraftingRecipes())
-	{
-		if (!IsValid(Recipe)) continue;
-		if (auto* Row = GetRow(RecipeList, Recipes.Num()))
-		{
-			Recipes.Add(Recipe);
-			Row->SetItem(Recipe->GetRecipeReward().ItemIDTag, this, Recipe);
-		}
-	}
-	TrimCraftRows(RecipeList, Recipes.Num());
-	if (!Recipes.Contains(SelectedRecipe))
-	{
-		SelectedRecipe = nullptr;
-		if (!Recipes.IsEmpty())
-		{
-			RecipeList->ScrollToStart();
-			SelectRecipe(Recipes[0]);
-			return;
-		}
-	}
-	RefreshQuote();
+	RequestUIRefresh();
 }
 
 void ULxItemCraftingWidget::SelectRecipe(ULxItemTransferInteractionComponent* Recipe)
@@ -191,9 +169,10 @@ void ULxItemCraftingWidget::RefreshQuote()
 
 	TArray<FLxItemQuote> Costs;
 	FLxItemQuote Reward;
-	const bool bValid = IsValid(SelectedRecipe) && SelectedRecipe->GetRecipeTotals(CraftQuantity, Costs, Reward);
+	const auto* Crafter = CraftingPlayer.IsValid() ? CraftingPlayer->GetPlayerCharacter() : nullptr;
+	const bool bValid = IsValid(SelectedRecipe) && SelectedRecipe->GetRecipeTotals(CraftQuantity, Costs, Reward, Crafter);
 	// 输入暂时为空或超出上限时保留材料名和持有量，不显示上一份报价。
-	if (SelectedRecipe && !bValid) SelectedRecipe->GetRecipeTotals(1, Costs, Reward);
+	if (SelectedRecipe && !bValid) SelectedRecipe->GetRecipeTotals(1, Costs, Reward, Crafter);
 	const FText Missing = LOCTEXT("MissingCount", "—");
 	int32 Gold = 0;
 	int32 MaterialCount = 0;
@@ -217,7 +196,11 @@ void ULxItemCraftingWidget::RefreshQuote()
 	const int64 Balance = Owned.FindRef(LxTag_Item_Material_Currency_Gold);
 	GoldText->SetText(FText::Format(LOCTEXT("Gold", "所需金币  {0}    持有  {1}"),
 		bValid ? FText::AsNumber(Gold) : Missing, FText::AsNumber(Balance)));
-	GoldText->SetColorAndOpacity(bValid && Balance < Gold ? CraftShortageColor : GoldColor);
+	FText Reputation;
+	bool bEnoughReputation = true;
+	if (SelectedRecipe && SelectedRecipe->GetReputationQuote(Crafter, CraftQuantity, Reputation, bEnoughReputation))
+		GoldText->SetText(Reputation);
+	GoldText->SetColorAndOpacity(bValid && (Balance < Gold || !bEnoughReputation) ? CraftShortageColor : GoldColor);
 
 	FText Reason;
 	bool bReady = false;
@@ -265,9 +248,43 @@ void ULxItemCraftingWidget::HandleCompleted(ULxItemTransferInteractionComponent*
 	if (Recipe && Recipe == SelectedRecipe)
 	{
 		Feedback = Message;
-		OnCraftingCompleted(bSuccess, Message);
+		CompletionSuccess = bSuccess;
 	}
 	RefreshCrafting();
 }
 
 #undef LOCTEXT_NAMESPACE
+
+void ULxItemCraftingWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	if (CompletionSuccess.IsSet())
+	{
+		const bool bSuccess = CompletionSuccess.GetValue();
+		CompletionSuccess.Reset();
+		OnCraftingCompleted(bSuccess, Feedback);
+	}
+	if (!CraftingPlayer.IsValid() || !RowClass || !RecipeList) return;
+	Recipes.Reset();
+	for (ULxItemTransferInteractionComponent* Recipe : CraftingPlayer->GetCraftingRecipes())
+	{
+		if (!IsValid(Recipe)) continue;
+		if (auto* Row = GetRow(RecipeList, Recipes.Num()))
+		{
+			Recipes.Add(Recipe);
+			Row->SetItem(Recipe->GetRecipeReward().ItemIDTag, this, Recipe);
+		}
+	}
+	TrimCraftRows(RecipeList, Recipes.Num());
+	if (!Recipes.Contains(SelectedRecipe))
+	{
+		SelectedRecipe = nullptr;
+		if (!Recipes.IsEmpty())
+		{
+			RecipeList->ScrollToStart();
+			SelectRecipe(Recipes[0]);
+			return;
+		}
+	}
+	RefreshQuote();
+}

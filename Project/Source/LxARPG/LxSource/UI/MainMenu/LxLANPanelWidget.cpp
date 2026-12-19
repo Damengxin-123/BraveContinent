@@ -70,6 +70,33 @@ void ULxLANPanelWidget::NativeDestruct()
 
 void ULxLANPanelWidget::RefreshPanel()
 {
+	RequestUIRefresh();
+}
+
+void ULxLANPanelWidget::RefreshHosts()
+{
+    if (LAN.IsValid()) LAN->RefreshHosts();
+    if (Account.IsValid()) Account->RefreshFriends();
+}
+
+void ULxLANPanelWidget::InviteFriend()
+{
+    if (Account.IsValid() && FriendInput) Account->AddFriend(FriendInput->GetText().ToString());
+}
+void ULxLANPanelWidget::EnableHosting() { if (LAN.IsValid()) LAN->SetHostingEnabled(true); }
+void ULxLANPanelWidget::DisableHosting() { if (LAN.IsValid()) LAN->SetHostingEnabled(false); }
+void ULxLANPanelWidget::LeaveHost() { if (LAN.IsValid()) LAN->RequestLeave(); }
+void ULxLANPanelWidget::CloseUIDisplay() { EndUIDrag(); if (LAN.IsValid()) LAN->ClosePanel(); }
+
+FReply ULxLANPanelWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
+{
+    if (Event.GetKey() == EKeys::Escape) { CloseUIDisplay(); return FReply::Handled(); }
+    return Super::NativeOnPreviewKeyDown(Geometry, Event);
+}
+
+void ULxLANPanelWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
     if (!LAN.IsValid()) return;
     const bool bHost = LAN->IsHosting(), bRemote = LAN->IsRemoteSession(), bBusy = LAN->IsBusy();
     const auto SetText = [this](const TCHAR* Name, const FString& Value)
@@ -135,25 +162,4 @@ void ULxLANPanelWidget::RefreshPanel()
         : LAN->IsSearching() ? TEXT("正在查找同一局域网内的主机…") : TEXT("暂无可加入主机，请确认朋友已进入地图并开放联机。"));
     if (auto* Empty = GetWidgetFromName(TEXT("空列表提示"))) Empty->SetVisibility(Count == 0 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
     ReceiveLANChanged();
-}
-
-void ULxLANPanelWidget::RefreshHosts()
-{
-    if (LAN.IsValid()) LAN->RefreshHosts();
-    if (Account.IsValid()) Account->RefreshFriends();
-}
-
-void ULxLANPanelWidget::InviteFriend()
-{
-    if (Account.IsValid() && FriendInput) Account->AddFriend(FriendInput->GetText().ToString());
-}
-void ULxLANPanelWidget::EnableHosting() { if (LAN.IsValid()) LAN->SetHostingEnabled(true); }
-void ULxLANPanelWidget::DisableHosting() { if (LAN.IsValid()) LAN->SetHostingEnabled(false); }
-void ULxLANPanelWidget::LeaveHost() { if (LAN.IsValid()) LAN->RequestLeave(); }
-void ULxLANPanelWidget::CloseUIDisplay() { EndUIDrag(); if (LAN.IsValid()) LAN->ClosePanel(); }
-
-FReply ULxLANPanelWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
-{
-    if (Event.GetKey() == EKeys::Escape) { CloseUIDisplay(); return FReply::Handled(); }
-    return Super::NativeOnPreviewKeyDown(Geometry, Event);
 }

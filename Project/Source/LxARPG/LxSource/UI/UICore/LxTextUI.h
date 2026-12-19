@@ -2,14 +2,14 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/IUserObjectListEntry.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxTextUI.generated.h"
 
 // 显示文本事件，要显示的数据被传入，且文本已被计算出来时，使用此事件通知蓝图类型
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnShowText, FText, Text, bool, IsDarkColor);
 
 UCLASS(Blueprintable, DisplayName="富文本显示类型")
-class LXARPG_API ULxTextUI : public UUserWidget, public IUserObjectListEntry
+class LXARPG_API ULxTextUI : public ULxScreenWidget, public IUserObjectListEntry
 {
 	GENERATED_BODY()
 public:

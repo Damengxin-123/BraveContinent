@@ -1,13 +1,10 @@
 #include "LxPlayerMoveInputModule.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxARPG/LxSource/Model/Companion/Logic/LxCompanionComponent.h"
-#include "LxSource/Model/Item/EquipmentVisual/LxEquipmentVisualComponent.h"
-#include "LxARPG/LxSource/Model/BehaviorControl/LxCharacterLocomotionComponent.h"
 
 #include "GameFramework/PlayerController.h"
-#include "LxARPG/LxSource/Model/BehaviorControl/LxCharacterBehaviorControlComponent.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
 #include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
-#include "LxARPG/LxSource/World/InteractionObjects/LxRestComponent.h"
 
 namespace
 {
@@ -27,9 +24,9 @@ void ULxPlayerMoveInputModule::InitializeModule(ULxPlayerControlComponent* InOwn
 	{
 		m_pOwnerCharacter = Cast<ALxBaseCharacter>(GetOwner());
 	}
-	if (!m_pBehaviorControlComponent && m_pOwnerCharacter)
+	if (!IsValid(CharacterTransaction) && m_pOwnerCharacter)
 	{
-		m_pBehaviorControlComponent = m_pOwnerCharacter->GetCharacterBehaviorControlComponent();
+		CharacterTransaction = m_pOwnerCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	}
 	if (!IsMoveModuleControlledByLocalPlayer(m_pOwnerCharacter))
 	{
@@ -50,23 +47,22 @@ void ULxPlayerMoveInputModule::InitializeModule(ULxPlayerControlComponent* InOwn
 
 void ULxPlayerMoveInputModule::ShutdownModule()
 {
-	if (m_pOwnerCharacter && m_pOwnerCharacter->GetCharacterLocomotionComponent())
-		m_pOwnerCharacter->GetCharacterLocomotionComponent()->SetSprintRequested(false);
-	m_pBehaviorControlComponent = nullptr;
+	if (IsValid(CharacterTransaction)) CharacterTransaction->SetSprintRequested(false);
+	CharacterTransaction = nullptr;
 	m_pOwnerCharacter = nullptr;
 	Super::ShutdownModule();
 }
 
 void ULxPlayerMoveInputModule::HandleInputValue(ELxInputActionID InInputActionID, FLxInputValue InValue)
 {
-	if (!m_pBehaviorControlComponent)
+	if (!IsValid(CharacterTransaction))
 	{
 		m_pOwnerCharacter = Cast<ALxBaseCharacter>(GetOwner());
-		m_pBehaviorControlComponent = m_pOwnerCharacter
-			? m_pOwnerCharacter->GetCharacterBehaviorControlComponent()
+		CharacterTransaction = m_pOwnerCharacter
+			? m_pOwnerCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>()
 			: nullptr;
 	}
-	if (!m_pBehaviorControlComponent)
+	if (!IsValid(CharacterTransaction))
 	{
 		return;
 	}
@@ -77,9 +73,9 @@ void ULxPlayerMoveInputModule::HandleInputValue(ELxInputActionID InInputActionID
 
 	const auto* Player = Cast<ALxPlayerCharacter>(m_pOwnerCharacter);
 	const bool bDriving = Player && Player->GetCompanionComponent()->IsDriving();
-	if (Player && Player->GetRestComponent()->IsResting())
+	if (Player && CharacterTransaction->IsResting())
 	{
-		if (InInputActionID == m_JumpInputActionID && InValue.m_blValue) Player->GetRestComponent()->StopRest();
+		if (InInputActionID == m_JumpInputActionID && InValue.m_blValue) CharacterTransaction->StopRest();
 		if (InInputActionID != m_LookXInputActionID && InInputActionID != m_LookYInputActionID) return;
 	}
 
@@ -88,23 +84,22 @@ void ULxPlayerMoveInputModule::HandleInputValue(ELxInputActionID InInputActionID
 	{
 		// 交互入口不占用鼠标，打开背包或菜单后则停止给载具发送方向。
 		if (bDriving && CastChecked<APlayerController>(Player->GetController())->bShowMouseCursor) return;
-		m_pBehaviorControlComponent->HandleMoveInput(InValue.m_sVector2D);
+		CharacterTransaction->HandleMoveInput(InValue.m_sVector2D);
 	}
 	else if (InInputActionID == ELxInputActionID::Sprint)
 	{
-		if (auto* Locomotion = m_pOwnerCharacter->GetCharacterLocomotionComponent())
-			Locomotion->SetSprintRequested(InValue.m_blValue && !bDriving);
+		CharacterTransaction->SetSprintRequested(InValue.m_blValue && !bDriving);
 	}
 	else if (InInputActionID == ELxInputActionID::Dodge && InValue.m_blValue && !bDriving)
 	{
-		if (auto* Actions = m_pOwnerCharacter->FindComponentByClass<ULxEquipmentVisualComponent>()) Actions->Dodge();
+		CharacterTransaction->Dodge();
 	}
 	else if (InInputActionID == m_JumpInputActionID)
 	{
-		m_pBehaviorControlComponent->HandleJumpInput(InValue.m_blValue);
+		CharacterTransaction->HandleJumpInput(InValue.m_blValue);
 	}
 	else if (InInputActionID == m_LookXInputActionID || InInputActionID == m_LookYInputActionID)
 	{
-		m_pBehaviorControlComponent->HandleLookInput(InValue.m_sVector2D);
+		CharacterTransaction->HandleLookInput(InValue.m_sVector2D);
 	}
 }

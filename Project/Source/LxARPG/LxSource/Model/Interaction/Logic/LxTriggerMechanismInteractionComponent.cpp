@@ -76,7 +76,7 @@ bool ULxTriggerMechanismInteractionComponent::TriggerMechanism_Implementation(
 			return false;
 		}
 
-		PlayerController->ServerTriggerMechanism(OwnerActor, GetRuntimeNodeIndex(), GetInteractionTreeRevision());
+		PlayerController->ServerTriggerMechanism(GetInteractableComponent(), GetRuntimeNodeIndex(), GetInteractionTreeRevision());
 		return true;
 	}
 

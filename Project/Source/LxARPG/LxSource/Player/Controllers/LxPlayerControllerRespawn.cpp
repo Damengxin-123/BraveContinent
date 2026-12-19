@@ -1,6 +1,6 @@
 #include "LxPlayerController.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
-#include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
 #include "LxARPG/LxSource/Model/Input/Logic/LxInputComponent.h"
 #include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
 #include "LxARPG/LxSource/Systems/GameMode/LxARPGGameMode.h"
@@ -65,7 +65,7 @@ void ALxPlayerController::ServerRequestRespawn_Implementation(int32 DeathId)
 	ALxPlayerCharacter* DeadCharacter = PendingRespawnCharacter.Get();
 	if (DeathId != RespawnSequence || !DeadCharacter || DeadCharacter != GetPawn()) return;
 	auto* Mode = GetWorld()->GetAuthGameMode<ALxARPGGameMode>();
-	const ULxCharacterAttributeComponent* Attributes = DeadCharacter->GetCharacterAttributeComponent();
+	const ULxCharacterDataTransactionComponent* Attributes = DeadCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	const bool bSucceeded = (Attributes && Attributes->IsCharacterAlive()) || (Mode && Mode->TryRespawnPlayer(DeadCharacter));
 	if (bSucceeded) PendingRespawnCharacter.Reset();
 	ClientFinishRespawn(DeathId, bSucceeded);

@@ -9,17 +9,13 @@
 #include "LxARPG/LxSource/UI/ItemGrid/LxUIDataType.h"
 #include "LxItemGridWidget.generated.h"
 
-class ULxItemUIData;
 class ULxItemBase;
 class ULxItemSlotData;
-class ULxItemDragInfo;
 class ULxItemDragIconWidget;
 class ULxUIManager;
-class ULxCharacterDataTransferComponent;
-class ULxSkillCastModule;
+class ULxCharacterDataTransactionComponent;
 class ULxSkillItem;
 class ULxSkill;
-class ULxTradeContainerInteractionComponent;
 class UTexture2D;
 class UBorder;
 
@@ -36,6 +32,11 @@ UCLASS(BlueprintType, Blueprintable, DisplayName="物品格子控件")
 class LXARPG_API ULxItemGridWidget : public ULxUIBaseObject, public IUserObjectListEntry
 {
 	GENERATED_BODY()
+
+private:
+	/** 根据当前槽位快照更新格子的图标、名称和数量。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
 
 public:
 	/** 取消界面持有的右键操作，不能把暂停或改键视作使用消耗品。 */
@@ -55,6 +56,10 @@ public:
 	/** 子类蓝图接收快捷操作意图，用于音效或扩展显示；不在此事件修改物品。 */
 	UFUNCTION(BlueprintImplementableEvent, Category="物品格子|操作", meta=(DisplayName="物品格子快捷操作请求"))
 	void OnQuickItemAction(ULxItemSlotData* SourceSlot, bool bSplitStack);
+	/** 在正在搜索的宝箱格中央绘制顺时针填充的进度环。 */
+	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Clip,
+		FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const override;
+
 	/** 控件完成构造后主动刷新一次显示，确保预设的默认图标立即应用。 */
 	virtual void NativeConstruct() override;
 
@@ -351,7 +356,7 @@ private:
 
 	/** 原技能释放模块，切换角色或列表复用时不向新模块发送结束输入。 */
 	UPROPERTY(Transient)
-	TWeakObjectPtr<ULxSkillCastModule> RightMouseSkillCastComponent;
+	TWeakObjectPtr<ULxCharacterDataTransactionComponent> RightMouseSkillCastComponent;
 
 	/** 正常抬起时结束原实例；捕获丢失、复用和实例替换只取消原输入。 */
 	void FinishRightMouseUse(bool bReleased);
@@ -369,9 +374,7 @@ private:
 
 	bool TryHandleServerSlotDrop(ULxItemSlotData* SourceSlot);
 
-	ULxCharacterDataTransferComponent* GetCharacterDataTransferComponentForTrade() const;
-
-	ULxSkillCastModule* GetSkillCastComponent() const;
+	ULxCharacterDataTransactionComponent* ResolveGridTransaction() const;
 
 	bool TryReleaseSkillItemDirectly() const;
 

@@ -12,11 +12,15 @@ void ULxPauseMenuWidget::NativeConstruct()
 	SetIsFocusable(true);
 	bUseKeyboardMenuSelection = false;
 	Super::NativeConstruct();
+	if (UButton* Button = Cast<UButton>(GetWidgetFromName(TEXT("脱离卡死"))))
+		Button->OnClicked.AddUniqueDynamic(this, &ThisClass::UnstuckCharacter);
 	ReceivePanelChanged();
 }
 
 void ULxPauseMenuWidget::NativeDestruct()
 {
+	if (UButton* Button = Cast<UButton>(GetWidgetFromName(TEXT("脱离卡死"))))
+		Button->OnClicked.RemoveDynamic(this, &ThisClass::UnstuckCharacter);
 	RegisterSettingsWidget(nullptr);
 	bSettingsOpen = false;
 	Super::NativeDestruct();
@@ -74,6 +78,22 @@ void ULxPauseMenuWidget::ResumeGame()
 	if (ALxPlayerController* Controller = Cast<ALxPlayerController>(GetOwningPlayer())) Controller->ResumeFromPauseMenu();
 }
 
+void ULxPauseMenuWidget::UnstuckCharacter()
+{
+	if (bSettingsOpen) return;
+	SetStatus(TEXT("正在查找附近的安全落脚点…"));
+	if (UButton* Button = Cast<UButton>(GetWidgetFromName(TEXT("脱离卡死")))) Button->SetIsEnabled(false);
+	ALxPlayerController* Controller = Cast<ALxPlayerController>(GetOwningPlayer());
+	if (!Controller || !Controller->RequestUnstuck()) HandleUnstuckResult(false);
+}
+
+void ULxPauseMenuWidget::HandleUnstuckResult(bool bSucceeded)
+{
+	if (UButton* Button = Cast<UButton>(GetWidgetFromName(TEXT("脱离卡死")))) Button->SetIsEnabled(true);
+	if (bSucceeded) ResumeGame();
+	else SetStatus(TEXT("附近没有可安全站立的落脚点，角色仍在原地。"));
+}
+
 void ULxPauseMenuWidget::ReturnToMainMenu()
 {
 	ULxMainMenuSubsystem* Menu = GetGameInstance() ? GetGameInstance()->GetSubsystem<ULxMainMenuSubsystem>() : nullptr;
@@ -116,7 +136,7 @@ FReply ULxPauseMenuWidget::NativeOnMouseMove(const FGeometry& Geometry, const FP
 ESlateVisibility ULxPauseMenuWidget::GetMenuSelectionVisibility(FName ButtonName) const
 {
 	if (bSettingsOpen) return ESlateVisibility::Hidden;
-	const FName Names[] = {TEXT("游戏设置"), TEXT("返回主菜单"), TEXT("继续游戏"), TEXT("退出游戏")};
+	const FName Names[] = {TEXT("游戏设置"), TEXT("返回主菜单"), TEXT("继续游戏"), TEXT("脱离卡死"), TEXT("退出游戏")};
 	// 优先采用最近输入方式的状态，再查另一种状态；无操作时指向默认的继续游戏。
 	for (bool bCheckFocus : {bUseKeyboardMenuSelection, !bUseKeyboardMenuSelection})
 	{

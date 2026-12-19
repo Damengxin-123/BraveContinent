@@ -113,11 +113,13 @@ bool LxItemSaveData::RestoreSlots(UObject* InOuter, const TArray<FLxItemSlotSave
 		if (!InSlots.IsValidIndex(Record.SlotIndex) || !InSlots[Record.SlotIndex]
 			|| RestoredItems.Contains(Record.SlotIndex))
 		{
+			UE_LOG(LogTemp, Error, TEXT("物品读档槽位无效或重复：索引 %d，容量 %d"), Record.SlotIndex, InSlots.Num());
 			return false;
 		}
 		ULxItemSlotData* Slot = InSlots[Record.SlotIndex];
 		if (Record.SlotTag.IsValid() && Record.SlotTag != Slot->GetItemTypeTag())
 		{
+			UE_LOG(LogTemp, Error, TEXT("物品读档部位不匹配：索引 %d，存档 %s，当前 %s"), Record.SlotIndex, *Record.SlotTag.ToString(), *Slot->GetItemTypeTag().ToString());
 			return false;
 		}
 		ULxItemBase* Item = nullptr;
@@ -126,6 +128,7 @@ bool LxItemSaveData::RestoreSlots(UObject* InOuter, const TArray<FLxItemSlotSave
 			Item = CreateItem(InOuter, Record.Item);
 			if (!Item || (Slot->GetItemTypeTag().IsValid() && !Slot->AcceptsItemType(Item)))
 			{
+				UE_LOG(LogTemp, Error, TEXT("物品读档失败：索引 %d，物品 %s，数量 %d，创建成功 %d"), Record.SlotIndex, *Record.Item.ItemIDTag.ToString(), Record.Item.ItemCount, Item != nullptr);
 				return false;
 			}
 		}

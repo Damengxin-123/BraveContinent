@@ -2,6 +2,8 @@
 
 
 #include "LxInputComponent.h"
+#include "LxARPG/LxSource/Player/Controllers/LxPlayerController.h"
+#include "LxARPG/LxSource/World/Travel/LxRegionTravelComponent.h"
 #include "LxARPG/LxSource/Systems/LxLocalPlayerSubsystem.h"
 #include "LxARPG/LxSource/UI/Manager/LxUIManager.h"
 
@@ -116,6 +118,8 @@ void ULxInputComponent::BaseComponentInitialize()
 
 void ULxInputComponent::HandleContinuousAction(const FInputActionInstance& Instance)
 {
+	if (const auto* Controller = Cast<ALxPlayerController>(GetOwner());
+		Controller && Controller->GetRegionTravelComponent()->IsTravelling()) return;
 	const UInputAction* Action = Instance.GetSourceAction();
 	const FInputActionValue Value = Instance.GetValue();
 	ELxInputActionID ActionID = LxInputActionConfig::GetInputActionIDByAction(Action);
@@ -126,6 +130,8 @@ void ULxInputComponent::HandleContinuousAction(const FInputActionInstance& Insta
 
 void ULxInputComponent::HandlePressAndReleaseAction(const FInputActionInstance& Instance, ETriggerEvent Trigge)
 {
+	if (const auto* Controller = Cast<ALxPlayerController>(GetOwner());
+		Controller && Controller->GetRegionTravelComponent()->IsTravelling()) return;
 	const UInputAction* Action = Instance.GetSourceAction();
 	const FInputActionValue Value = Instance.GetValue();
 	ELxInputActionID ActionID = LxInputActionConfig::GetInputActionIDByAction(Action);

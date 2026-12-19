@@ -18,6 +18,14 @@ class LXARPG_API ULxInteractionEntranceWidget : public ULxUIBaseObject
 {
 	GENERATED_BODY()
 
+private:
+	/** 可见时从最新入口选项生成蓝图列表。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+	/** 当前交互模块发布的原始入口选项。 */
+	UPROPERTY(Transient)
+	TArray<FLxInteractionOption> EntranceSnapshot;
+
+
 public:
 	/** 默认图标仅保存软引用，具体布局和默认值仍可由子蓝图调整。 */
 	ULxInteractionEntranceWidget(const FObjectInitializer& ObjectInitializer);
@@ -110,7 +118,11 @@ private:
 	void RefreshEntranceOptionSelection();
 	/** 把当前视图数据发送给蓝图。 */
 	void BroadcastEntranceOptionViewDataUpdated();
-	void UpdateEntranceVisibilityAndInputRegistration();
+    /** 将当前选中的农田入口标在对应地块上。 */
+    void RefreshGardenMarker();
+    /** 本地玩家复用的地块提示组件。 */
+    UPROPERTY(Transient) TObjectPtr<class UWidgetComponent> GardenMarker;
+    void UpdateEntranceVisibilityAndInputRegistration();
 	bool ShouldShowEntrance() const;
 
 	/** 交互进入导航或功能阶段后，立即同步入口提示及输入监听。 */

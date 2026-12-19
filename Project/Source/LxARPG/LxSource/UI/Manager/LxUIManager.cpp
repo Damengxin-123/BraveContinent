@@ -1,6 +1,11 @@
 #include "LxUIManager.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxARPG/LxSource/UI/Crafting/LxForgeWidget.h"
 #include "LxUILayerLayout.h"
 #include "LxARPG/LxSource/UI/Minimap/LxMinimapWidget.h"
+#include "LxARPG/LxSource/UI/Minimap/LxMinimapSubsystem.h"
+#include "LxARPG/LxSource/UI/Minimap/LxMinimapMapData.h"
+#include "LxARPG/LxSource/UI/Minimap/LxWorldMapWidget.h"
 #include "LxManufacturingUIManager.h"
 #include "LxARPG/LxSource/UI/Crafting/LxEquipmentCraftingWidget.h"
 #include "LxARPG/LxSource/UI/Crafting/LxItemCraftingWidget.h"
@@ -17,16 +22,15 @@
 #include "LxARPG/LxSource/UI/ItemGrid/LxItemGridWidget.h"
 #include "Components/CanvasPanel.h"
 #include "Components/ProgressBar.h"
-#include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkillCastComponent.h"
 #include "Components/CanvasPanelSlot.h"
 #include "LxARPG/LxSource/UI/ItemOperations/LxItemOperationUIRouter.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
 #include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
 #include "LxSource/Model/PlayerControl/Logic/LxPlayerAimModule.h"
 #include "LxARPG/LxSource/Player/Controllers/LxPlayerController.h"
 #include "LxARPG/LxSource/Systems/SettingSystem/LxGameSettings.h"
 #include "LxARPG/LxSource/UI/Chat/LxChatWidget.h"
+#include "LxARPG/LxSource/UI/CharacterAttributeUI/LxCompactAttributeWidget.h"
 #include "LxARPG/LxSource/UI/Interaction/LxDialogueInteractionWidget.h"
 #include "LxARPG/LxSource/UI/Interaction/LxInteractionEntranceWidget.h"
 #include "LxARPG/LxSource/UI/Interaction/LxInteractionUIManager.h"
@@ -48,6 +52,16 @@ ULxUIManager::ULxUIManager()
 	static ConstructorHelpers::FClassFinder<ULxConfirmDialogWidget> Layout(
 		TEXT("/Game/项目内容/UI/主菜单界面/通用确认"));
 	DeathNoticeClass = Layout.Class;
+}
+
+ULxConfirmDialogWidget* ULxUIManager::CreateQuestDialog()
+{
+	// 任务专用蓝图保留确认框的交互，长奖励清单可在正文区域滚动。
+	auto* DialogClass = LoadClass<ULxConfirmDialogWidget>(nullptr, TEXT("/Game/项目内容/UI/角色UI界面/弹窗界面/任务提示.任务提示_C"));
+	auto* Dialog = DialogClass ? CreateWidget<ULxConfirmDialogWidget>(GetOwningPlayer(), DialogClass) : nullptr;
+	if (!Dialog || !MountRoleWindow(Dialog, true)) return nullptr;
+	ActivateRoleWindow(Dialog);
+	return Dialog;
 }
 
 void ULxUIManager::ShowDeathNotice()
@@ -174,11 +188,12 @@ void ULxUIManager::NativeConstruct()
 		if (!LegacyMaps.IsEmpty()) RegisterHUDWidgets(LegacyMaps);
 	}
 	const auto* Character = Cast<ALxPlayerCharacter>(GetOwningPlayerPawn());
-	BindAimIndicator(Character ? Character->GetPlayerAimComponent() : nullptr);
-	BindChargeIndicator(Character ? Character->GetSkillCastComponent() : nullptr);
+	auto* Transaction = Character ? Character->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	BindAimIndicator(Transaction);
+	BindChargeIndicator(Transaction);
 }
 
-void ULxUIManager::BindAimIndicator(ULxPlayerAimModule* Module)
+void ULxUIManager::BindAimIndicator(ULxCharacterDataTransactionComponent* Module)
 {
 	if (!AimIndicator && Module)
 	{
@@ -198,27 +213,30 @@ void ULxUIManager::RefreshAimIndicator(bool bAiming)
 	if (AimIndicator) AimIndicator->SetVisibility(bAiming ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 }
 
-void ULxUIManager::BindChargeIndicator(ULxSkillCastModule* Module)
+void ULxUIManager::BindChargeIndicator(ULxCharacterDataTransactionComponent* Module)
 {
-	if (ULxSkillCastModule* Previous = ChargeSource.Get())
-		Previous->OnHeldSkillChargeChanged.RemoveDynamic(this, &ThisClass::RefreshChargeIndicator);
+	if (ULxCharacterDataTransactionComponent* Previous = ChargeSource.Get())
+		Previous->OnCastChargeChanged.RemoveDynamic(this, &ThisClass::RefreshChargeIndicator);
 	ChargeSource = Module;
 	if (ChargeIndicator && Module)
-		Module->OnHeldSkillChargeChanged.AddUniqueDynamic(this, &ThisClass::RefreshChargeIndicator);
-	RefreshChargeIndicator(FGameplayTag(), Module ? Module->GetHeldChargeProgress() : 0.0f);
+		Module->OnCastChargeChanged.AddUniqueDynamic(this, &ThisClass::RefreshChargeIndicator);
+	RefreshChargeIndicator(FGameplayTag(), Module ? Module->GetCastCharge() : 0.0f);
 }
 
 void ULxUIManager::RefreshChargeIndicator(FGameplayTag SkillId, float Progress)
 {
 	if (!ChargeIndicator) return;
 	ChargeIndicator->SetPercent(Progress);
-	const ULxSkillCastModule* Module = ChargeSource.Get();
+	const ULxCharacterDataTransactionComponent* Module = ChargeSource.Get();
 	const bool bCharging = Module && Module->IsHoldingSkillCast() && Progress < 1.0f;
 	ChargeIndicator->SetVisibility(bCharging ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 }
 
 void ULxUIManager::NativeDestruct()
 {
+	if (ULxChatWidget* Chat = ChatWidget.Get()) Chat->OnNativeVisibilityChanged.RemoveAll(this);
+	ChatWidget.Reset();
+	DockedAttribute.Reset();
 	if (DeathNotice)
 	{
 		UnmountRoleWindow(DeathNotice);
@@ -319,7 +337,13 @@ bool ULxUIManager::MountRoleWindow(ULxUIBaseObject* InWindow, bool bModal)
 		InWindow->RemoveFromParent();
 		UCanvasPanelSlot* NewSlot = WindowHost->AddChildToCanvas(InWindow);
 		if (!NewSlot) return false;
-		if (bHadCanvasSlot)
+        if (InWindow->IsA<ULxForgeWidget>())
+        {
+            // 背包使用固定宽度，打造画布使用其左侧空间并等比显示内容。
+            NewSlot->SetAnchors(FAnchors(0.f,.14f,1.f,.82f));
+            NewSlot->SetOffsets(FMargin(12.f,0.f,600.f,0.f));
+        }
+		else if (bHadCanvasSlot)
 		{
 			NewSlot->SetLayout(PreviousLayout);
 			NewSlot->SetAutoSize(bPreviousAutoSize);
@@ -416,12 +440,112 @@ ULxUIBaseObject* ULxUIManager::GetActiveRoleWindow() const
 
 bool ULxUIManager::CloseTopGameplayWindow()
 {
+	if (!HasBlockingModalWindow() && IsManagedUIVisible(ChatWidget.Get()))
+	{
+		ChatWidget->CloseChat();
+		return true;
+	}
 	ULxUIBaseObject* Window = GetTopRoleWindow();
 	if (!HasBlockingModalWindow() && TooltipUIManager && TooltipUIManager->CloseTopPinnedItemTooltip()) return true;
 	if (!Window) return false;
 
 	Window->CloseUIDisplay();
 	return true;
+}
+
+void ULxUIManager::OpenContainerWithBackpack(ULxUIBaseObject* Container)
+{
+    if (!Container) return;
+    if (auto* CanvasSlot = Cast<UCanvasPanelSlot>(Container->Slot))
+    {
+        CanvasSlot->SetAnchors(FAnchors(0.f, .5f));
+        CanvasSlot->SetAlignment(FVector2D(0.f, .5f));
+        CanvasSlot->SetPosition(FVector2D(12.f, 0.f));
+        Container->SetRenderTransformPivot(FVector2D(0.f, .5f));
+        FitContainerBesideBackpack(Container, CanvasSlot->GetAutoSize() ? Container->GetDesiredSize() : CanvasSlot->GetSize());
+    }
+    if (TogglePanelUIManager) TogglePanelUIManager->ShowPanelForInput(ELxInputActionID::Backpack);
+    ActivateRoleWindow(Container);
+}
+
+void ULxUIManager::FitContainerBesideBackpack(ULxUIBaseObject* Container, FVector2D ContainerSize) const
+{
+    auto* CanvasSlot = Container ? Cast<UCanvasPanelSlot>(Container->Slot) : nullptr;
+    if (!CanvasSlot || !WindowHost || ContainerSize.X <= 0 || ContainerSize.Y <= 0) return;
+    const FVector2D Screen = WindowHost->GetCachedGeometry().GetLocalSize();
+    if (Screen.X <= 0 || Screen.Y <= 0) return;
+    // 和打造界面共用右侧背包宽度及间距；在窄屏上继续等比缩小。
+    const double RightEdge = FMath::Max(12., Screen.X - 600.);
+    const double PreferredScale = Container->IsA<ULxTradeContainerWidget>() ? 1.0 : .80;
+    const double Scale = FMath::Max(0., FMath::Min3(PreferredScale, (RightEdge - 12.) / ContainerSize.X, (Screen.Y - 24.) / ContainerSize.Y));
+    if (!Container->GetRenderTransform().Scale.Equals(FVector2D(Scale)))
+        Container->SetRenderScale(FVector2D(Scale));
+    FVector2D Position = CanvasSlot->GetPosition();
+    const double X = FMath::Clamp(Position.X, 12., FMath::Max(12., RightEdge - ContainerSize.X * Scale));
+    if (!FMath::IsNearlyEqual(X, Position.X))
+    {
+        Position.X = X;
+        CanvasSlot->SetPosition(Position);
+    }
+}
+
+bool ULxUIManager::BeginChatInput()
+{
+	ULxChatWidget* Chat = ChatWidget.Get();
+	return Chat && IsVisible() && !HasBlockingModalWindow() && !Chat->HasChatInputFocus() && Chat->BeginChatInput();
+}
+
+void ULxUIManager::HandleChatVisibilityChanged(ESlateVisibility InVisibility)
+{
+	UpdateAttributeDocking();
+}
+
+void ULxUIManager::UpdateAttributeDocking()
+{
+	ULxCompactAttributeWidget* Attribute = DockedAttribute.Get();
+	UCanvasPanelSlot* AttributeSlot = Attribute ? Cast<UCanvasPanelSlot>(Attribute->Slot) : nullptr;
+	if (!AttributeSlot) return;
+
+	FVector2D Position = AttributeDockPosition;
+	const ULxChatWidget* Chat = ChatWidget.Get();
+	if (IsManagedUIVisible(Chat))
+	{
+		if (const UCanvasPanelSlot* ChatSlot = Cast<UCanvasPanelSlot>(Chat->Slot))
+		{
+			// 聊天槽位以底边为锚点，预留十个逻辑像素的间隙。
+			Position.Y -= ChatSlot->GetSize().Y - ChatSlot->GetPosition().Y + 10.0;
+		}
+	}
+	AttributeSlot->SetPosition(Position);
+}
+
+bool ULxUIManager::IsWorldMapOpen() const
+{
+    return IsMountedRoleWindow(WorldMapWidget) && IsManagedUIVisible(WorldMapWidget);
+}
+
+bool ULxUIManager::ToggleWorldMap()
+{
+    if (IsWorldMapOpen())
+    {
+        WorldMapWidget->CloseUIDisplay();
+        return true;
+    }
+
+    const ULxMinimapSubsystem* Maps = GetWorld() ? GetWorld()->GetSubsystem<ULxMinimapSubsystem>() : nullptr;
+    ULxMinimapMapData* MapData = Maps ? Maps->GetMapData() : nullptr;
+    if (!MapData || !MapData->MapTexture || !GetOwningPlayer() || HasBlockingModalWindow()) return false;
+    if (!WorldMapWidget)
+        WorldMapWidget = CreateWidget<ULxWorldMapWidget>(GetOwningPlayer(), Maps->LoadWorldMapWidgetClass());
+    if (!WorldMapWidget) return false;
+
+    WorldMapWidget->SetVisibility(ESlateVisibility::Collapsed);
+    WorldMapWidget->SetMapData(MapData);
+    if (!IsMountedRoleWindow(WorldMapWidget) && !MountRoleWindow(WorldMapWidget, true)) return false;
+    WorldMapWidget->SetIsFocusable(true);
+    WorldMapWidget->SetVisibility(ESlateVisibility::Visible);
+    WorldMapWidget->SetUserFocus(GetOwningPlayer());
+    return true;
 }
 
 bool ULxUIManager::HasBlockingModalWindow() const
@@ -471,13 +595,13 @@ ULxItemOperationUIRouter* ULxUIManager::GetItemOperationRouter()
 	return ItemOperationRouter;
 }
 
-void ULxUIManager::UpdateUIComponents(ULxCharacterDataTransferComponent* CharacterDataTransferComponent)
+void ULxUIManager::UpdateUIComponents(ULxCharacterDataTransactionComponent* InTransaction)
 {
-	Super::UpdateUIComponents(CharacterDataTransferComponent);
-	const auto* Character = CharacterDataTransferComponent ? Cast<ALxBaseCharacter>(CharacterDataTransferComponent->GetOwner()) : nullptr;
+	Super::UpdateUIComponents(InTransaction);
+	const auto* Character = InTransaction ? Cast<ALxBaseCharacter>(InTransaction->GetOwner()) : nullptr;
 	const auto* Player = Cast<ALxPlayerCharacter>(Character);
-	BindAimIndicator(Player ? Player->GetPlayerAimComponent() : nullptr);
-	BindChargeIndicator(Character ? Character->GetSkillCastComponent() : nullptr);
+	BindAimIndicator(Player ? InTransaction : nullptr);
+	BindChargeIndicator(Character ? InTransaction : nullptr);
 	EnsureDefaultManagementObjects();
 	InitializeManagementObjects();
 }
@@ -493,8 +617,8 @@ void ULxUIManager::SetPlayerController(ALxPlayerController* InPlayerController)
 void ULxUIManager::SetControlledCharacter(ALxBaseCharacter* InCharacter)
 {
 	EnsureDefaultManagementObjects();
-	m_pCharacterDataTransferComponent = InCharacter ? InCharacter->GetCharacterDataTransferComponent() : nullptr;
-	UpdateUIComponents(m_pCharacterDataTransferComponent);
+	CharacterTransaction = InCharacter ? InCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	UpdateUIComponents(CharacterTransaction);
 	if (InteractionUIManager)
 	{
 		InteractionUIManager->SetPlayerCharacter(Cast<ALxPlayerCharacter>(InCharacter));
@@ -751,7 +875,15 @@ bool ULxUIManager::RegisterLayerWidget(ELxUILayerType InLayer, const FLxUIRegist
     case ELxUILayerType::Manufacturing:
         return ManufacturingUIManager->RegisterEquipmentPage(CastChecked<ULxEquipmentCraftingWidget>(Widget));
 	case ELxUILayerType::HUD:
-		if (InRegistration.HUDFunction == ELxHUDUIFunction::Aim)
+		if (InRegistration.HUDFunction == ELxHUDUIFunction::Chat && ChatWidget.Get() != Widget)
+		{
+			if (ULxChatWidget* Previous = ChatWidget.Get()) Previous->OnNativeVisibilityChanged.RemoveAll(this);
+			ChatWidget = CastChecked<ULxChatWidget>(Widget);
+			ChatWidget->CloseChat();
+			ChatWidget->OnNativeVisibilityChanged.AddUObject(this, &ULxUIManager::HandleChatVisibilityChanged);
+			UpdateAttributeDocking();
+		}
+		else if (InRegistration.HUDFunction == ELxHUDUIFunction::Aim)
 		{
 			AimIndicator = Widget;
 			const auto* Module = AimSource.Get();
@@ -765,6 +897,15 @@ bool ULxUIManager::RegisterLayerWidget(ELxUILayerType InLayer, const FLxUIRegist
 			InRegistration.HUDFunction != ELxHUDUIFunction::Chat && InRegistration.bUpdateWithCharacterData);
 		return true;
 	case ELxUILayerType::Panel:
+		if (auto* Attribute = Cast<ULxCompactAttributeWidget>(Widget); Attribute && DockedAttribute.Get() != Attribute)
+		{
+			if (const UCanvasPanelSlot* AttributeSlot = Cast<UCanvasPanelSlot>(Attribute->Slot))
+			{
+				DockedAttribute = Attribute;
+				AttributeDockPosition = AttributeSlot->GetPosition();
+				UpdateAttributeDocking();
+			}
+		}
 		if (InRegistration.CharacterPanelFunction == ELxCharacterPanelUIFunction::QuestDetail)
 		{
 			Widget->SetVisibility(ESlateVisibility::Collapsed);
@@ -1021,7 +1162,8 @@ void ULxUIManager::SetChildUIVisible(ULxUIBaseObject* InChildUIWidget, bool bInV
 		return;
 	}
 
-	if (!(HUDUIManager && HUDUIManager->ContainsWidget(InChildUIWidget))
+	if (!(WorldMapWidget && InChildUIWidget == WorldMapWidget)
+		&& !(HUDUIManager && HUDUIManager->ContainsWidget(InChildUIWidget))
 		&& !(TooltipUIManager && TooltipUIManager->ContainsWidget(InChildUIWidget))
 		&& !(InteractionUIManager && InteractionUIManager->ContainsWidget(InChildUIWidget)))
 	{
@@ -1179,7 +1321,7 @@ void ULxUIManager::InitializeManagementObjects()
 
 		ManagementObject->InitializeUIManagement(this);
 		ManagementObject->SetPlayerController(m_pPlayerController);
-		ManagementObject->SetCharacterDataTransferComponent(m_pCharacterDataTransferComponent);
+		ManagementObject->SetCharacterDataTransferComponent(CharacterTransaction);
 	}
 
 	if (InteractionUIManager)
@@ -1201,7 +1343,7 @@ void ULxUIManager::UpdateCursorState() const
 		return;
 	}
 
-	if (HasBlockingModalWindow() || (ManufacturingUIManager && ManufacturingUIManager->HasVisiblePage())
+	if ((ChatWidget.IsValid() && ChatWidget->IsComposing()) || HasBlockingModalWindow() || (ManufacturingUIManager && ManufacturingUIManager->HasVisiblePage())
         || (TogglePanelUIManager && TogglePanelUIManager->HasVisibleCursorPanel())
 		|| (PopupUIManager && PopupUIManager->HasVisiblePopup())
 		|| (InteractionUIManager && InteractionUIManager->HasVisibleCursorInteraction())

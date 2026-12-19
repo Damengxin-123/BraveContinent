@@ -5,7 +5,7 @@
 
 class ALxBaseCharacter;
 
-/** 可选的场景 NPC 管理器，协调已放置居民的可见性和 AI 更新。 */
+/** 全局 NPC 距离管理器，关卡可显式放置以定制唤醒和休眠参数。 */
 UCLASS(meta=(DisplayName="场景NPC管理器"))
 class LXARPG_API ALxSceneNpcManager : public ALxSceneMonsterManager
 {
@@ -18,6 +18,13 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	friend class ULxNpcPathSubsystem;
+
+	/** 注册后只在同一世界内跟踪角色的弱引用。 */
+	void RegisterNpc(ALxBaseCharacter& Character);
+	/** 自动实例只遍历登记表，手动放置的实例另行兼容旧版场景居民。 */
+	bool bRegisteredOnly = false;
+
 	/** 判断角色是否为直接放置在场景中的居民。 */
 	static bool IsPlacedNpc(const ALxBaseCharacter& Character);
 	/** 切换原角色的显示与 AI 休眠状态。 */

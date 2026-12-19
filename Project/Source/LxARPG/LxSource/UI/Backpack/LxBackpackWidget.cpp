@@ -1,11 +1,11 @@
 #include "LxBackpackWidget.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxARPG/LxSource/UI/ItemOperations/LxItemOperationUIRouter.h"
 #include "LxARPG/LxSource/UI/Manager/LxUIManager.h"
 #include "GameFramework/PlayerController.h"
 #include "Components/Button.h"
 #include "Components/TextBlock.h"
 
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ItemBase/LxItemBase.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
 #include "LxARPG/LxSource/Model/Item/Logic/LxSafeItemOperations.h"
@@ -49,9 +49,9 @@ void ULxBackpackWidget::HandleCloseButtonClicked()
 
 void ULxBackpackWidget::RefreshBackpackSummary()
 {
-	GoldCount = m_pCharacterDataTransferComponent ? m_pCharacterDataTransferComponent->GetBackpackGoldCount() : 0;
-	UsedSlotCount = m_pCharacterDataTransferComponent ? m_pCharacterDataTransferComponent->GetBackpackUsedSlotCount() : 0;
-	TotalSlotCount = m_pCharacterDataTransferComponent ? m_pCharacterDataTransferComponent->GetBackpackTotalSlotCount() : 0;
+	GoldCount = CharacterTransaction ? CharacterTransaction->GetGoldCount() : 0;
+	UsedSlotCount = CharacterTransaction ? CharacterTransaction->GetUsedSlotCount() : 0;
+	TotalSlotCount = CharacterTransaction ? CharacterTransaction->GetTotalSlotCount() : 0;
 	if (GoldCountText) GoldCountText->SetText(FText::AsNumber(GoldCount));
 	if (CapacityText)
 	{
@@ -61,20 +61,20 @@ void ULxBackpackWidget::RefreshBackpackSummary()
 	OnBackpackSummaryUpdated(GoldCount, UsedSlotCount, TotalSlotCount);
 }
 
-void ULxBackpackWidget::UpdateUIComponents(ULxCharacterDataTransferComponent* CharacterDataTransferComponent)
+void ULxBackpackWidget::UpdateUIComponents(ULxCharacterDataTransactionComponent* InTransaction)
 {
-	BindDataTransferComponent(CharacterDataTransferComponent);
-	Super::UpdateUIComponents(CharacterDataTransferComponent);
+	BindTransaction(InTransaction);
+	Super::UpdateUIComponents(InTransaction);
 	UpdatedBackpack();
 }
 
 bool ULxBackpackWidget::GetQuickItemContainer_Implementation(FLxItemContainerAddress& OutContainer) const
 {
-	if (!IsVisible() || !GetIsEnabled() || !m_pCharacterDataTransferComponent || !GetOwningPlayer()
-		|| m_pCharacterDataTransferComponent->GetOwner() != GetOwningPlayer()->GetPawn()) return false;
+	if (!IsVisible() || !GetIsEnabled() || !CharacterTransaction || !GetOwningPlayer()
+		|| CharacterTransaction->GetOwner() != GetOwningPlayer()->GetPawn()) return false;
 	OutContainer = FLxItemContainerAddress();
 	OutContainer.Kind = ELxItemContainerKind::Backpack;
-	OutContainer.Owner = m_pCharacterDataTransferComponent->GetOwner();
+	OutContainer.Owner = CharacterTransaction->GetOwner();
 	return true;
 }
 
@@ -86,7 +86,12 @@ ULxItemTransferTicket* ULxBackpackWidget::PrepareQuickItemTransfer_Implementatio
 		OutReason = NSLOCTEXT("LxItemOperations", "BackpackWindowInvalid", "背包窗口已失效");
 		return nullptr;
 	}
-	return m_pCharacterDataTransferComponent->BeginSafeBackpackExtract(SourceSlot, OutReason);
+	if (!SourceSlot || CharacterTransaction->GetBackpackSlotAt(SourceSlot->GetSlotIndex()) != SourceSlot)
+	{
+		OutReason = NSLOCTEXT("LxItemOperations", "BackpackSourceInvalid", "背包来源槽位已失效");
+		return nullptr;
+	}
+	return CharacterTransaction->BeginSafeExtractItem(SourceSlot->GetSlotIndex(), OutReason);
 }
 
 bool ULxBackpackWidget::CanReceiveQuickItemTransfer_Implementation(ULxItemTransferTicket* Ticket, FText& OutReason) const
@@ -104,11 +109,11 @@ bool ULxBackpackWidget::CanReceiveQuickItemTransfer_Implementation(ULxItemTransf
         ALxBaseCharacter* Character = Cast<ALxBaseCharacter>(Address.Owner);
         if (!Ticket->IsCompleted() && Trade && Character
             && LxSafeItemOperations::MatchesExpectedRecord(Ticket->SourceSlot, Ticket->ExpectedItem))
-            return Trade->CanBuyTradeItem(Character->GetCharacterBackpackComponent(), Ticket->SourceSlot->GetSlotIndex(), OutReason);
+            return Trade->CanBuyTradeItem(Character->FindComponentByClass<ULxCharacterDataTransactionComponent>(), Ticket->SourceSlot->GetSlotIndex(), OutReason);
         OutReason = NSLOCTEXT("LxItemOperations", "TradeSourceChanged", "商品已变化，请刷新交易界面后重试");
         return false;
     }
-    return m_pCharacterDataTransferComponent->CanAcceptSafeBackpackItem(Ticket, OutReason);
+    return CharacterTransaction->CanAcceptSafeItem(Ticket, OutReason);
 }
 
 bool ULxBackpackWidget::ReceiveQuickItemTransfer_Implementation(ULxItemTransferTicket* Ticket,
@@ -130,40 +135,39 @@ void ULxBackpackWidget::NativeDestruct()
 {
 	if (SortButton) SortButton->OnClicked.RemoveDynamic(this, &ULxBackpackWidget::SortingOfItems);
 	if (CloseButton) CloseButton->OnClicked.RemoveDynamic(this, &ULxBackpackWidget::HandleCloseButtonClicked);
-	UnbindDataTransferComponent();
+	UnbindTransaction();
 	RefreshBackpackSummary();
 	Super::NativeDestruct();
 }
 
 void ULxBackpackWidget::UpdatedBackpack()
 {
-	if (m_pCharacterDataTransferComponent == nullptr)
+	if (CharacterTransaction == nullptr)
 	{
 		m_vItemSlotList.Reset();
 		m_vEquipmentSlotList.Reset();
 		PendingEquipmentSlotBindingList.Reset();
 		RefreshBackpackSummary();
-		OnItemListUpdated(GetItemUIDataList());
-		OnEquipmentListUpdated(GetEquipmentUIDataList());
-		OnEquipmentSlotBindingRequested();
+		PresentBackpackItems(GetItemUIDataList());
+		PresentEquipmentSlots(GetEquipmentUIDataList());
 		return;
 	}
 
 	TArray<ULxItemSlotData*> BackpackItems;
-	m_pCharacterDataTransferComponent->GetAllBackpackItems(BackpackItems);
+	CharacterTransaction->GetAllBackpackItems(BackpackItems);
 	HandleBackpackItemsChanged(BackpackItems);
 
 	TArray<ULxItemSlotData*> EquipmentSlots;
-	m_pCharacterDataTransferComponent->GetAllEquipment(EquipmentSlots);
+	CharacterTransaction->GetAllEquipment(EquipmentSlots);
 	HandleEquipmentSlotsChanged(EquipmentSlots);
 }
 
 void ULxBackpackWidget::SortingOfItems()
 {
-	if (m_pCharacterDataTransferComponent)
+	if (CharacterTransaction)
 	{
-		// 操作入口也走数据中转组件，排序后的刷新由中转事件回流。
-		m_pCharacterDataTransferComponent->SortBackpackItems();
+		// 操作入口也走角色数据事务接口组件，排序后的刷新由中转事件回流。
+		CharacterTransaction->SortingOfItems();
 	}
 }
 
@@ -227,44 +231,44 @@ void ULxBackpackWidget::SwitchItemType(ELxItemType NewType)
 	CurrentItemType = NewType < ELxItemType::ItemSizeMax ? NewType : ELxItemType::None;
 	RefreshItemTypeButtonStyles();
 	TArray<ULxItemSlotData*> BackpackItems;
-	if (m_pCharacterDataTransferComponent)
+	if (CharacterTransaction)
 	{
-		m_pCharacterDataTransferComponent->GetAllBackpackItems(BackpackItems);
+		CharacterTransaction->GetAllBackpackItems(BackpackItems);
 	}
 	HandleBackpackItemsChanged(BackpackItems);
 }
 
-void ULxBackpackWidget::BindDataTransferComponent(ULxCharacterDataTransferComponent* InDataTransferComponent)
+void ULxBackpackWidget::BindTransaction(ULxCharacterDataTransactionComponent* InTransaction)
 {
-	if (m_pCharacterDataTransferComponent == InDataTransferComponent)
+	if (CharacterTransaction == InTransaction)
 	{
 		return;
 	}
 
-	UnbindDataTransferComponent();
-	m_pCharacterDataTransferComponent = InDataTransferComponent;
+	UnbindTransaction();
+	CharacterTransaction = InTransaction;
 
-	if (m_pCharacterDataTransferComponent == nullptr)
+	if (CharacterTransaction == nullptr)
 	{
 		return;
 	}
 
-	m_pCharacterDataTransferComponent->OnBackpackItemChanged.RemoveAll(this);
-	m_pCharacterDataTransferComponent->OnBackpackItemChanged.AddUObject(this, &ULxBackpackWidget::HandleBackpackItemsChanged);
-	m_pCharacterDataTransferComponent->OnEquipmentChanged.RemoveAll(this);
-	m_pCharacterDataTransferComponent->OnEquipmentChanged.AddUObject(this, &ULxBackpackWidget::HandleEquipmentSlotsChanged);
+	CharacterTransaction->OnBackpackItemChanged.RemoveAll(this);
+	CharacterTransaction->OnBackpackItemChanged.AddUObject(this, &ULxBackpackWidget::HandleBackpackItemsChanged);
+	CharacterTransaction->OnAppearanceChanged.RemoveAll(this);
+	CharacterTransaction->OnAppearanceChanged.AddUObject(this, &ULxBackpackWidget::HandleEquipmentSlotsChanged);
 }
 
-void ULxBackpackWidget::UnbindDataTransferComponent()
+void ULxBackpackWidget::UnbindTransaction()
 {
-	if (m_pCharacterDataTransferComponent == nullptr)
+	if (CharacterTransaction == nullptr)
 	{
 		return;
 	}
 
-	m_pCharacterDataTransferComponent->OnBackpackItemChanged.RemoveAll(this);
-	m_pCharacterDataTransferComponent->OnEquipmentChanged.RemoveAll(this);
-	m_pCharacterDataTransferComponent = nullptr;
+	CharacterTransaction->OnBackpackItemChanged.RemoveAll(this);
+	CharacterTransaction->OnAppearanceChanged.RemoveAll(this);
+	CharacterTransaction = nullptr;
 }
 
 void ULxBackpackWidget::HandleBackpackItemsChanged(const TArray<ULxItemSlotData*>& BackpackItems)
@@ -279,8 +283,8 @@ void ULxBackpackWidget::HandleBackpackItemsChanged(const TArray<ULxItemSlotData*
 			m_vItemSlotList.Add(SlotData);
 		}
 	}
-	RefreshBackpackSummary();
-	OnItemListUpdated(GetItemUIDataList());
+	bBackpackDisplayPending = true;
+	RequestUIRefresh();
 }
 
 void ULxBackpackWidget::HandleEquipmentSlotsChanged(const TArray<ULxItemSlotData*>& EquipmentSlots)
@@ -292,6 +296,33 @@ void ULxBackpackWidget::HandleEquipmentSlotsChanged(const TArray<ULxItemSlotData
 		m_vEquipmentSlotList.Add(SlotData);
 		PendingEquipmentSlotBindingList.Add(SlotData);
 	}
-	OnEquipmentListUpdated(GetEquipmentUIDataList());
+	bEquipmentDisplayPending = true;
+	RequestUIRefresh();
+}
+
+void ULxBackpackWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	if (bBackpackDisplayPending)
+	{
+		bBackpackDisplayPending = false;
+		RefreshBackpackSummary();
+		PresentBackpackItems(GetItemUIDataList());
+	}
+	if (bEquipmentDisplayPending)
+	{
+		bEquipmentDisplayPending = false;
+		PresentEquipmentSlots(GetEquipmentUIDataList());
+	}
+}
+
+void ULxBackpackWidget::PresentBackpackItems(const TArray<UObject*>& Items)
+{
+	OnItemListUpdated(Items);
+}
+
+void ULxBackpackWidget::PresentEquipmentSlots(const TArray<UObject*>& Slots)
+{
+	OnEquipmentListUpdated(Slots);
 	OnEquipmentSlotBindingRequested();
 }

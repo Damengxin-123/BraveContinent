@@ -2,9 +2,7 @@
 
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
-#include "GameFramework/PlayerController.h"
-#include "GameFramework/SpectatorPawn.h"
-#include "TimerManager.h"
+#include "LxSource/Systems/WorldInfo/LxWorldScheduler.h"
 
 ALxSceneMonsterManager::ALxSceneMonsterManager()
 {
@@ -17,25 +15,20 @@ void ALxSceneMonsterManager::BeginPlay()
 	Super::BeginPlay();
 	if (GetNetMode() != NM_Client)
 	{
-		GetWorldTimerManager().SetTimer(SceneUpdateTimer, this, &ThisClass::UpdateScene,
-			FMath::Max(0.05f, UpdateIntervalSeconds), FTimerManagerTimerParameters{.bLoop = true, .bMaxOncePerFrame = true});
+		SceneUpdateTimer = GetWorld()->GetSubsystem<ULxWorldScheduler>()->Add(this, FSimpleDelegate::CreateUObject(this, &ThisClass::UpdateScene),
+			FMath::Max(0.05f, UpdateIntervalSeconds), ELxWork::Gameplay);
 	}
 }
 
 void ALxSceneMonsterManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	GetWorldTimerManager().ClearTimer(SceneUpdateTimer);
+	if (auto* Queue = GetWorld()->GetSubsystem<ULxWorldScheduler>()) Queue->Cancel(SceneUpdateTimer);
 	Super::EndPlay(EndPlayReason);
 }
 
 void ALxSceneMonsterManager::UpdateScene()
 {
 	TArray<const APawn*, TInlineAllocator<4>> Players;
-	for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
-	{
-		const APlayerController* Player = It->Get();
-		const APawn* Pawn = Player ? Player->GetPawn() : nullptr;
-		if (IsValid(Pawn) && !Pawn->IsA<ASpectatorPawn>()) Players.Add(Pawn);
-	}
+	GetWorld()->GetSubsystem<ULxWorldScheduler>()->CollectPlayers(Players);
 	UpdateManagedActors(Players);
 }

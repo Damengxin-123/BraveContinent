@@ -144,6 +144,8 @@ public:
 	virtual ELxItemUseState ItemUseEnd();
 
 protected:
+	/** 直接使用物品对象时核对当前持有槽位，由物品事务统一扣除和广播。 */
+	ELxItemUseState UseFromOwnedBackpack();
     /** 物品的统一词条效果倍率，装备使用强化增益，其他物品保持1。 */
     virtual float GetEntryEffectMultiplier() const { return 1.f; }
 

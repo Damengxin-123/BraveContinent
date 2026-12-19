@@ -16,7 +16,7 @@ class LXARPG_API ULxSkillFeedbackSubsystem : public UWorldSubsystem
 
 public:
 	/** 在技能实际释放时登记一次施法并返回独立标识。 */
-	FGuid BeginCast(ALxBaseCharacter* Caster, FGameplayTag SkillId);
+	FGuid BeginCast(ALxBaseCharacter* Caster, FGameplayTag SkillId, bool bNotifyRelease = true, bool bTransaction = false);
 
 	/** 接收一次目标命中或实际暴击，并同步广播给该角色的监听者。 */
 	void SubmitTargetFeedback(FGuid CastId, ELxEquipmentTrigger Event, AActor* Target);
@@ -33,6 +33,8 @@ private:
 	{
 		/** 接收反馈的角色，弱引用允许角色随时离场。 */
 		TWeakObjectPtr<ALxBaseCharacter> Caster;
+		/** 按本次施法来源选择唯一的装备触发入口。 */
+		bool bTransaction = false;
 		/** 技能标签快照，与角色当前选用的技能无关。 */
 		FGameplayTag SkillId;
 		/** 按世界游戏时间计算的最后有效时刻，单位秒。 */

@@ -1,9 +1,11 @@
 #include "BCMeadow.h"
+#include "BCGrassFootprints.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "LandscapeHeightfieldCollisionComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/Base64.h"
 #include "Misc/Compression.h"
@@ -15,12 +17,14 @@
 
 namespace BCMeadow
 {
+	/** 每个已注册的草甸独立管理排草区域，卸载时释放。 */
+	TMap<TWeakObjectPtr<ABCMeadow>,TSharedPtr<FBCGrassFootprints>> GrassRegions;
 	// 仅在引擎接口边界换算长度。
 	constexpr double Units = 100.00;
 	// 地块内每个采样区种九簇草，沿命中面贴地。
 	constexpr double Tile = 10.80;
 
-	// 编辑器预览面与烘焙碰撞均由网格分区插件提供，排除建筑、岩石和道具。
+	// 接受 Landscape 高度场与 Mesh Terrain 的地形碰撞，排除建筑、岩石和道具。
 	bool IsTerrain(const FHitResult& Hit)
 	{
 		const UPrimitiveComponent* Component = Hit.GetComponent();
@@ -30,7 +34,7 @@ namespace BCMeadow
 		static const FName Editor(TEXT("/Script/MeshPartitionEditor"));
 		const FName Source = Component->GetClass()->GetOutermost()->GetFName();
 		const AActor* Owner = Hit.GetActor();
-		return Source == Runtime || Source == Editor ||
+		return Component->IsA<ULandscapeHeightfieldCollisionComponent>() || Source == Runtime || Source == Editor ||
 			(Owner && Owner->GetClass()->GetOutermost()->GetFName() == Runtime);
 	}
 }
@@ -103,13 +107,17 @@ void ABCMeadow::PostRegisterAllComponents()
 	}
 }
 
+#endif
+
 void ABCMeadow::PostUnregisterAllComponents()
 {
+#if WITH_EDITOR
 	FTSTicker::RemoveTicker(PreviewHandle);
 	PreviewHandle.Reset();
+#endif
+	BCMeadow::GrassRegions.Remove(this);
 	Super::PostUnregisterAllComponents();
 }
-#endif
 
 void ABCMeadow::UpdateMeadow()
 {
@@ -146,6 +154,10 @@ void ABCMeadow::UpdateMeadow()
 		View = World->ViewLocationsRenderedLastFrame[0];
 	else
 		return;
+	auto& Footprints=GrassRegions.FindOrAdd(this);
+	if (!Footprints) Footprints=MakeShared<FBCGrassFootprints>();
+	if (Footprints->Update(*World,View))
+		for (FPatch& Patch : Patches) Patch.RetryAt=0.00;
 	if (View.Z > 830.00 * Units || View.Z < -40.00 * Units)
 		return;
 
@@ -172,6 +184,7 @@ void ABCMeadow::UpdateMeadow()
 void ABCMeadow::FillPatch(FPatch& Patch, const FIntPoint& Cell, double Now)
 {
 	using namespace BCMeadow;
+	const auto Footprints=GrassRegions.FindRef(this);
 	Patch.Cell = Cell;
 	Patch.RetryAt = TNumericLimits<double>::Max();
 	const uint32 Seed = HashCombineFast(GetTypeHash(Cell.X), GetTypeHash(Cell.Y));
@@ -212,6 +225,7 @@ void ABCMeadow::FillPatch(FPatch& Patch, const FIntPoint& Cell, double Now)
 			const bool bAccent = bCluster && Rand.FRand() < 0.46f;
 			const double Dz = -(Normal.X * Dx + Normal.Y * Dy) / Normal.Z - 0.03;
 			const FVector Location = Hit.ImpactPoint + (FVector(Dx, Dy, Dz) - Origin) * Units;
+			if (Footprints && Footprints->Contains(Location + Origin * Units)) continue;
 			const FQuat Rotation = Tilt * FQuat(FVector::UpVector, Rand.FRand() * UE_TWO_PI);
 			const double Size = Rand.FRandRange(0.78f, 1.20f);
 			const FVector Scale = bAccent ? FVector(Size * 0.83) : FVector(Size * 1.18, Size * 1.18, Size * 0.88);

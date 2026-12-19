@@ -5,6 +5,7 @@
 #include "LxARPG/LxSource/Model/PlayerControl/Logic/LxPlayerControlModuleBase.h"
 #include "LxPlayerInteractionModule.generated.h"
 
+class ULxConfirmDialogWidget;
 class ULxInteractableComponent;
 class ULxInteractionNode;
 class ULxItemTransferInteractionComponent;
@@ -16,6 +17,8 @@ class LXARPG_API ULxPlayerInteractionModule : public ULxPlayerControlModuleBase
 	GENERATED_BODY()
 
 public:
+	/** 当前显示的入口按界面选择确认，未显示时由交互模块处理。 */
+	FSimpleDelegate OnConfirmEntrance;
 	/** 初始化交互输入监听。 */
 	virtual void InitializeModule(ULxPlayerControlComponent* InOwnerComponent) override;
 
@@ -143,6 +146,26 @@ private:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="交互", DisplayName="当前交互阶段",
 		meta=(AllowPrivateAccess="true"))
 	ELxPlayerInteractionPhase InteractionPhase = ELxPlayerInteractionPhase::None;
+
+    /** 在玩家确认后复用原选项的完整校验及执行路径。 */
+    bool ActivateOptionInternal(const FLxInteractionOption& InOption, bool bDeliveryConfirmed);
+    /** 打开道具消耗确认框并保存原始会话。 */
+    bool RequestDeliveryConfirmation(const FLxInteractionOption& Option, const FText& Message);
+    /** 接收确认或取消结果，拒绝已失效的会话。 */
+    UFUNCTION()
+    void OnDeliveryResponse(bool bConfirmed);
+    /** 移除当前交付弹窗并解除回调。 */
+    void DismissDeliveryConfirmation();
+    /** 当前交付弹窗。 */
+    UPROPERTY(Transient)
+    TObjectPtr<ULxConfirmDialogWidget> DeliveryDialog;
+    /** 等待确认的交付选项。 */
+    UPROPERTY(Transient)
+    FLxInteractionOption PendingDelivery;
+    /** 打开确认框时的父级会话节点。 */
+    TWeakObjectPtr<ULxInteractionNode> DeliveryOrigin;
+    /** 打开确认框时所属交互树的修订。 */
+    int32 DeliveryRevision = INDEX_NONE;
 
 	FLxInteractionOption BuildOption(ULxInteractableComponent* SourceComponent, ULxInteractionNode* Node, bool bIsBackOption = false) const;
 	bool ShouldShowInEntranceOptions(const ULxInteractionNode* Node) const;

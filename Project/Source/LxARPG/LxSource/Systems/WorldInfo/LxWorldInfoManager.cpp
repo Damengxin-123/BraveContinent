@@ -1,11 +1,12 @@
 #include "LxWorldInfoManager.h"
 #include "Engine/GameInstance.h"
+#if WITH_EDITOR
+#include "Engine/GameViewportClient.h"
+#endif
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "LxARPG/LxSource/Systems/SaveSystem/LxGameSaveData.h"
 #include "LxARPG/LxSource/Systems/SaveSystem/LxSaveManager.h"
-
-ULxWorldInfoManager::ULxWorldInfoManager() : FTickableGameObject(ETickableTickType::Never) {}
 
 void ULxWorldInfoManager::Initialize(ULxSaveManager* InSaveManager)
 {
@@ -18,13 +19,12 @@ void ULxWorldInfoManager::Initialize(ULxSaveManager* InSaveManager)
 		InSaveManager->OnSaveDataReady.AddUObject(this, &ThisClass::RestoreTime);
 		InSaveManager->OnCollectWorldInfo.AddUObject(this, &ThisClass::CaptureTime);
 		RestoreTime();
-		SetTickableTickType(ETickableTickType::Conditional);
 	}
 }
 
 void ULxWorldInfoManager::Deinitialize()
 {
-	SetTickableTickType(ETickableTickType::Never);
+	PublishedSeconds = -1.00;
 	if (ULxSaveManager* Manager = SaveManager.Get())
 	{
 		Manager->OnSaveDataReady.RemoveAll(this);
@@ -55,18 +55,48 @@ bool ULxWorldInfoManager::CanModifyTime() const
 		&& Manager && Manager->IsSaveLoaded() && !Manager->IsReadOnly() && !Manager->HasRestoreFailures();
 }
 
+bool ULxWorldInfoManager::CanPreviewUnsavedTime() const
+{
+#if WITH_EDITOR
+	const UWorld* World = GetWorld();
+	const ULxSaveManager* Manager = SaveManager.Get();
+	const UGameViewportClient* Viewport = World ? World->GetGameViewport() : nullptr;
+	// 仅为编辑器的模拟视口推进内存时间，菜单的只读标记始终保留，正常游玩仍由存档控制。
+	return World && World->WorldType == EWorldType::PIE && World->GetNetMode() == NM_Standalone
+		&& Viewport && Viewport->IsSimulateInEditorViewport()
+		&& TestTimeSpeedSource.IsValid() && TestTimeSpeedSource->GetWorld() == World
+		&& Manager && !Manager->IsSaveLoaded() && !Manager->HasRestoreFailures();
+#else
+	return false;
+#endif
+}
+
 bool ULxWorldInfoManager::IsTickable() const
 {
 	const UWorld* World = GetWorld();
 	if (IsTemplate() || !World || !World->IsGameWorld() || !World->HasBegunPlay() || World->bIsTearingDown || World->IsPaused()) return false;
 	if (World->GetNetMode() == NM_Client) return NetworkTimeWorld.Get() == World;
-	return CanModifyTime() && !bTimePaused && GetEffectiveTimeScale() > 0.00;
+	if (World->GetNetMode() == NM_DedicatedServer && World->GetNumPlayerControllers() == 0) return false;
+	return (CanModifyTime() || CanPreviewUnsavedTime()) && !bTimePaused && GetEffectiveTimeScale() > 0.00;
 }
 
-UWorld* ULxWorldInfoManager::GetTickableGameObjectWorld() const { return GetWorld(); }
-TStatId ULxWorldInfoManager::GetStatId() const
+void ULxWorldInfoManager::PublishTime()
 {
-	RETURN_QUICK_DECLARE_CYCLE_STAT(ULxWorldInfoManager, STATGROUP_Tickables);
+	const double Previous = PublishedSeconds;
+	const double Now = WorldTime.TotalGameSeconds;
+	PublishedSeconds = Now;
+	// 保留太阳、界面及蓝图的高精度通知；允许监听方在事件内再次调时。
+	OnTimeChanged.Broadcast(Now);
+	if (PublishedSeconds != Now || FMath::FloorToDouble(Previous / 60.00) == FMath::FloorToDouble(Now / 60.00)) return;
+	OnMinuteChanged.Broadcast(Now);
+	if (PublishedSeconds != Now || FMath::FloorToDouble(Previous / 3600.00) == FMath::FloorToDouble(Now / 3600.00)) return;
+	OnHourChanged.Broadcast(Now);
+	if (PublishedSeconds != Now) return;
+	const double OldHour = FMath::Fmod(Previous, 86400.00) / 3600.00;
+	if (Previous < 0.00 || (OldHour >= 18.00 || OldHour < 6.00) != IsNightTime())
+		OnDayNightChanged.Broadcast();
+	if (PublishedSeconds == Now && FMath::FloorToDouble(Previous / 86400.00) != FMath::FloorToDouble(Now / 86400.00))
+		OnDayChanged.Broadcast(Now);
 }
 
 void ULxWorldInfoManager::Tick(float DeltaTime)
@@ -144,7 +174,7 @@ void ULxWorldInfoManager::UpdateNetworkTime()
 	const auto* GameState = World->GetGameState();
 	const double Elapsed = GameState ? FMath::Max(0.00, GameState->GetServerWorldTimeSeconds() - NetworkTime.ServerWorldSeconds) : 0.00;
 	WorldTime.TotalGameSeconds = FMath::RoundToDouble((NetworkTime.WorldTime.TotalGameSeconds + Elapsed * NetworkTime.EffectiveTimeScale) * 100.00) / 100.00;
-	OnTimeChanged.Broadcast(WorldTime.TotalGameSeconds);
+	PublishTime();
 }
 
 double ULxWorldInfoManager::GetTimeOfDayHours() const
@@ -158,13 +188,30 @@ int64 ULxWorldInfoManager::GetDayNumber() const
 	return static_cast<int64>(FMath::Min(FMath::FloorToDouble(WorldTime.TotalGameSeconds / 86400.0), 1.0e15)) + 1;
 }
 
+void ULxWorldInfoManager::GetCalendarDate(int64& Year, int32& Month, int32& Day, ELxWorldSeason& Season) const
+{
+	const int64 DaysElapsed = GetDayNumber() - 1;
+	const int32 DayOfYear = static_cast<int32>(DaysElapsed % 360);
+	Year = DaysElapsed / 360 + 1;
+	Month = DayOfYear / 30 + 1;
+	Day = DayOfYear % 30 + 1;
+	Season = static_cast<ELxWorldSeason>((Month - 1) / 3);
+}
+
 bool ULxWorldInfoManager::SetTotalGameSeconds(double InSeconds)
 {
-	if (!CanModifyTime() || !FMath::IsFinite(InSeconds) || InSeconds < 0.0) return false;
+	const bool bPreview = CanPreviewUnsavedTime();
+	if ((!bPreview && !CanModifyTime()) || !FMath::IsFinite(InSeconds) || InSeconds < 0.0) return false;
 	if (WorldTime.TotalGameSeconds != InSeconds)
 	{
+		if (!bPreview && !WorldTime.WeatherSeed)
+		{
+			const ULxGameSaveData* Data = SaveManager->GetSaveData();
+			WorldTime.WeatherSeed = GetTypeHash(Data->WorldState.WorldID) | 1;
+			WorldTime.WeatherStart = WorldTime.TotalGameSeconds;
+		}
 		WorldTime.TotalGameSeconds = InSeconds;
-		OnTimeChanged.Broadcast(InSeconds);
+		PublishTime();
 	}
 	return true;
 }
@@ -210,8 +257,25 @@ void ULxWorldInfoManager::RestoreTime()
 	const ULxGameSaveData* Data = Manager && Manager->IsSaveLoaded() ? Manager->GetSaveData() : nullptr;
 	if (!Data) return;
 	WorldTime = Data->WorldTime.IsValid() ? Data->WorldTime : FLxWorldTimeSaveData();
+	if (!WorldTime.WeatherSeed && !Manager->IsReadOnly())
+	{
+		WorldTime.WeatherSeed = GetTypeHash(Data->WorldState.WorldID) | 1;
+		WorldTime.WeatherStart = WorldTime.TotalGameSeconds;
+	}
 	bTimePaused = false;
-	OnTimeChanged.Broadcast(WorldTime.TotalGameSeconds);
+	PublishTime();
+}
+
+TArray<FLxWeatherFront> ULxWorldInfoManager::GetWeatherFronts() const
+{
+	TArray<FLxWeatherFront> Fronts;
+	LxWeather::Evaluate(WorldTime.WeatherSeed, WorldTime.WeatherStart, WorldTime.TotalGameSeconds, Fronts);
+	return Fronts;
+}
+
+FLxLocalWeather ULxWorldInfoManager::GetLocalWeather(FVector2D LocationMeters) const
+{
+	return LxWeather::Sample(GetWeatherFronts(), LocationMeters);
 }
 
 void ULxWorldInfoManager::CaptureTime()

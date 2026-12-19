@@ -40,6 +40,13 @@ void UBCStatusWidget::SetDetailsVisible(bool bVisible)
 void UBCStatusWidget::PresentSnapshot(const FBCCharacterSnapshot& Snapshot)
 {
 	CurrentSnapshot = Snapshot;
+	RequestUIRefresh();
+}
+
+void UBCStatusWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	const FBCCharacterSnapshot& Snapshot = CurrentSnapshot;
 	if (NameText) NameText->SetText(Snapshot.CharacterName.IsEmpty() ? FText::FromString(TEXT("等待角色")) : Snapshot.CharacterName);
 	if (ResourceText) ResourceText->SetText(FText::FromString(FString::Printf(
 		TEXT("生命  %.2f / %.2f\n法力  %.2f / %.2f\n体力  %.2f / %.2f"),

@@ -15,7 +15,7 @@ bool ULxManufacturingUIManager::RegisterEquipmentPage(ULxEquipmentCraftingWidget
     return OwningUIManager->MountRoleWindow(Page);
 }
 
-bool ULxManufacturingUIManager::ShowEquipmentPage(ULxEquipmentCraftingWidget* Widget, ULxItemManufacturingComponent* Component)
+bool ULxManufacturingUIManager::ShowEquipmentPage(ULxEquipmentCraftingWidget* Widget, ULxManagedManufacturingModule* Component)
 {
     if (!Component || !RegisterEquipmentPage(Widget)) return false;
     Page->SetManufacturingComponent(Component);
@@ -30,7 +30,7 @@ void ULxManufacturingUIManager::ReleasePage()
     ULxEquipmentCraftingWidget* Previous = Page;
     Page = nullptr;
     if (!Previous) return;
-    if (ULxItemManufacturingComponent* Component = Previous->GetManufacturingComponent()) Component->EndEquipmentService();
+    if (ULxManagedManufacturingModule* Component = Previous->GetManufacturingComponent()) Component->EndEquipmentService();
     Previous->SetManufacturingComponent(nullptr);
     Previous->SetVisibility(ESlateVisibility::Collapsed);
     if (OwningUIManager) OwningUIManager->UnmountRoleWindow(Previous);

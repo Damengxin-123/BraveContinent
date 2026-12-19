@@ -1,14 +1,10 @@
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxInstantCombatRuntime.h"
 
 #include "Components/CapsuleComponent.h"
 #include "Navigation/PathFollowingComponent.h"
-#include "LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
-#include "LxSource/Model/BehaviorControl/LxCharacterBehaviorControlComponent.h"
 #include "LxSource/Model/Companion/Logic/LxCompanionCombat.h"
 #include "LxSource/Model/Companion/Logic/LxCompanionComponent.h"
-#include "LxSource/Model/Item/EquipmentVisual/LxEquipmentVisualComponent.h"
-#include "LxSource/Model/Skill/Logic/Skill/LxSkillBackpackComponent.h"
-#include "LxSource/Model/Skill/Logic/Skill/LxSkillCastComponent.h"
 #include "LxSource/Player/Characters/LxAICharacter.h"
 #include "LxSource/Player/Characters/LxPlayerCharacter.h"
 #include "LxSource/Player/Controllers/LxAIController.h"
@@ -34,13 +30,13 @@ void ALxAIController::AdvanceCompanionBehavior(ALxAICharacter& Self)
 		bInstantSuspended = false;
 		InstantCombat->Initialize(Self, *Configuration);
 	}
-	if (!Self.GetCharacterAttributeComponent()->IsCharacterAlive()) return;
+	if (!Self.FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive()) return;
 	if (Self.GetCurrentHealthRatio() <= 0.00f)
 	{
 		InstantCombat->Dispatch(ELxInstantEvent::Death);
 		// 防止自定义图漏接死亡动作，导致伙伴在零生命值下仍留在队伍中。
-		if (Self.GetCharacterAttributeComponent()->IsCharacterAlive())
-			Self.GetCharacterAttributeComponent()->SetCharacterDead();
+		if (Self.FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive())
+			Self.FindComponentByClass<ULxCharacterDataTransactionComponent>()->SetCharacterDead();
 		return;
 	}
 	auto* Leader = Self.GetPartyLeader();
@@ -59,51 +55,52 @@ void ALxAIController::AdvanceCompanionBehavior(ALxAICharacter& Self)
 	ELxInstantEvent Event = ELxInstantEvent::CompanionFollow;
 	switch (Order)
 	{
+	case ELxSummonOrder::Attack:
 	case ELxSummonOrder::Guard:
 	{
-		if (LeaderDistance > Configuration->LeashMeters) bReturningToLeader = true;
-		if (LeaderDistance <= Configuration->LeashMeters * 0.60) bReturningToLeader = false;
+		const bool bGuard = !bTeammate && Order == ELxSummonOrder::Guard;
+		const float LeaderLimit = bGuard ? FMath::Min(Configuration->GuardRadiusMeters, Configuration->LeashMeters) : Configuration->LeashMeters;
+		const FVector SearchCenter = bGuard ? Leader->GetActorLocation() : Self.GetActorLocation();
+		const float SearchRadius = bGuard ? LeaderLimit : Configuration->AssistRadiusMeters;
+		if (LeaderDistance > LeaderLimit) bReturningToLeader = true;
+		if (LeaderDistance <= LeaderLimit * 0.60) bReturningToLeader = false;
 		if (!bReturningToLeader)
 		{
 			const double Now = GetWorld()->GetTimeSeconds();
 			if (Now >= NextAssistSearch)
 			{
 				NextAssistSearch = Now + 0.40;
-				InstantEnemy = FLxCompanionCombat::FindEnemy(&Self, Configuration->AssistRadiusMeters);
+				InstantEnemy = FLxCompanionCombat::FindEnemy(&Self, SearchCenter, SearchRadius, LeaderLimit);
 			}
 			auto* Candidate = Cast<ALxBaseCharacter>(InstantEnemy.Get());
 			if (FLxCompanionCombat::CanAttack(&Self, Candidate) &&
-				Leader->GetDistanceTo(Candidate) <= Configuration->LeashMeters * LxPartyAI::UnitsPerMeter)
+				Leader->GetDistanceTo(Candidate) <= LeaderLimit * LxPartyAI::UnitsPerMeter)
 				Target = Candidate;
 		}
-		Event = Target ? ELxInstantEvent::CompanionAssist :
-			bTeammate ? ELxInstantEvent::CompanionFollow : ELxInstantEvent::SummonGuard;
+		if (Target) Event = Order == ELxSummonOrder::Attack ? ELxInstantEvent::SummonAttack : ELxInstantEvent::CompanionAssist;
+		else if (bGuard) Event = ELxInstantEvent::SummonGuard;
 		break;
 	}
 	case ELxSummonOrder::Follow: break;
 	case ELxSummonOrder::Stay: Event = ELxInstantEvent::SummonStay; break;
 	case ELxSummonOrder::MoveTo: Event = ELxInstantEvent::SummonMove; break;
-	case ELxSummonOrder::Attack:
 	case ELxSummonOrder::FightToDeath:
 	case ELxSummonOrder::Detonate:
 	{
 		Target = Member->Target.Get();
 		const bool bAttack = Order != ELxSummonOrder::Detonate;
-		const bool bDead = IsValid(Target) && (!Target->GetCharacterAttributeComponent()->IsCharacterAlive() ||
+		const bool bDead = IsValid(Target) && (!Target->FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive() ||
 			(Target->IsA<ALxAICharacter>() && CastChecked<ALxAICharacter>(Target)->GetCurrentHealthRatio() <= 0.00f));
 		const bool bLocked = Order == ELxSummonOrder::FightToDeath && IsValid(Target) &&
 			Self.ResolveBaseTargetRelation(Target) == ELxAITargetRelation::Hostile;
-		const bool bOutOfRange = Order == ELxSummonOrder::Attack &&
-			(LeaderDistance > Configuration->LeashMeters || (IsValid(Target) &&
-				Leader->GetDistanceTo(Target) > Configuration->LeashMeters * LxPartyAI::UnitsPerMeter));
-		if (bDead || bOutOfRange || ((bAttack || Member->bHasTarget) && !bLocked && !FLxCompanionCombat::CanAttack(&Self, Target)))
+		if (bDead || ((bAttack || Member->bHasTarget) && !bLocked && !FLxCompanionCombat::CanAttack(&Self, Target)))
 		{
 			SuspendInstantCombat();
 			Party->FinishOrder(&Self, OrderId, bAttack && bDead);
 			return;
 		}
 		Event = !bAttack ? ELxInstantEvent::SummonDetonate :
-			Order == ELxSummonOrder::FightToDeath ? ELxInstantEvent::SummonFightToDeath : ELxInstantEvent::SummonAttack;
+			ELxInstantEvent::SummonFightToDeath;
 		break;
 	}
 	}
@@ -136,12 +133,14 @@ ELxInstantInstructionResult ULxInstantCombatRuntime::UpdateCompanionInstruction(
 {
 	using Result = ELxInstantInstructionResult;
 	auto* Actor = GetSelf();
+	if (!Actor) return Result::Failed;
 	const auto* Configuration = Cast<ULxCompanionBehaviorTree>(Tree);
 	auto* Leader = Actor->GetPartyLeader();
 	auto* Party = IsValid(Leader) ? Leader->GetCompanionComponent() : nullptr;
 	const auto* Member = Party ? Party->FindMember(Actor) : nullptr;
 	if (!Configuration || !Member || CompanionOrderId != Member->OrderId) return Result::Failed;
-	auto* Behavior = Actor->GetCharacterBehaviorControlComponent();
+	auto* Transaction = Actor->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+	if (!Transaction) return Result::Failed;
 	const float Range = Node.DistanceMeters * LxPartyAI::UnitsPerMeter;
 	const FVector Here = Actor->GetActorLocation();
 	const auto* AI = Cast<AAIController>(Actor->GetController());
@@ -158,16 +157,34 @@ ELxInstantInstructionResult ULxInstantCombatRuntime::UpdateCompanionInstruction(
 		// 进入间距后停止，超出额外 0.40 米才重新起步，避免队长缓行时频繁发出导航请求。
 		const float Spacing = FMath::Max(LxPartyAI::ContactRange(*Actor, *Leader),
 			FMath::Min(Range, Configuration->LeashMeters * LxPartyAI::UnitsPerMeter * 0.50f));
+		if (CompanionEvent == ELxInstantEvent::SummonGuard)
+		{
+			const float Radius = FMath::Min(Configuration->GuardRadiusMeters, Configuration->LeashMeters);
+			const FVector Station = Party->GetGuardPosition(Actor, FMath::Min(Spacing / LxPartyAI::UnitsPerMeter, Radius * 0.50f));
+			if (FVector::DistSquared2D(Here, Station) <= FMath::Square(50.00))
+			{
+				if (bOwnsMove) Transaction->StopActiveMovement();
+				bOwnsMove = false;
+			}
+			else if (Now >= NextPathAttempt && (!bNavigating || FVector::DistSquared2D(MoveDestination, Station) > FMath::Square(50.00)))
+			{
+				NextPathAttempt = Now + 0.50;
+				MoveDestination = Station;
+				bOwnsMove = Transaction->RequestMoveToLocation(Station * 0.01, 0.40f);
+				if (!bOwnsMove) bOwnsMove = Transaction->RequestMoveToActor(Leader, Spacing * 0.01f, false);
+			}
+			return Result::Running;
+		}
 		const double Distance = FVector::Dist2D(Here, Leader->GetActorLocation());
 		if (Distance <= Spacing && bOwnsMove)
 		{
-			Behavior->StopActiveMovement();
+			Transaction->StopActiveMovement();
 			bOwnsMove = false;
 		}
 		else if (!bNavigating && Distance > Spacing + 40.00 && Now >= NextPathAttempt)
 		{
 			NextPathAttempt = Now + 0.50;
-			bOwnsMove = Behavior->RequestMoveToActor(Leader, Spacing, false);
+			bOwnsMove = Transaction->RequestMoveToActor(Leader, Spacing * 0.01f, false);
 		}
 		return Result::Running;
 	}
@@ -192,9 +209,9 @@ ELxInstantInstructionResult ULxInstantCombatRuntime::UpdateCompanionInstruction(
 			{
 				const float Arrival = bDetonate ? FMath::Min(Range, 30.00f) : Range * 0.90f;
 				if (bDetonate && Member->bHasTarget && IsValid(Member->Target))
-					bOwnsMove = Behavior->RequestMoveToActor(Member->Target.Get(), Arrival, true);
+					bOwnsMove = Transaction->RequestMoveToActor(Member->Target.Get(), Arrival * 0.01f, true);
 				else if (!Member->bHasTarget && Member->bHasDestination)
-					bOwnsMove = Behavior->RequestMoveToLocation(Member->Destination, Arrival);
+					bOwnsMove = Transaction->RequestMoveToLocation(Member->Destination * 0.01, Arrival * 0.01f);
 				if (bOwnsMove) return Result::Running;
 			}
 		}
@@ -208,27 +225,25 @@ ELxInstantInstructionResult ULxInstantCombatRuntime::UpdateCompanionInstruction(
 	auto* Target = Cast<ALxBaseCharacter>(Enemy.Target.Get());
 	if (!FLxCompanionCombat::CanAttack(Actor, Target))
 		return CompanionEvent == ELxInstantEvent::SummonFightToDeath ? Result::Running : Result::Failed;
-	auto* Casting = Actor->GetSkillCastComponent();
-	auto* Skills = Actor->GetSkillBackpackComponent();
-	auto* Equipment = Actor->FindComponentByClass<ULxEquipmentVisualComponent>();
-	if (!Casting || !Casting->IsSkillCastIdle() || Behavior->GetCurrentActionMotionSignal().CastId.IsValid())
+
+	if (!Transaction->IsSkillCastIdle() || Transaction->GetCurrentActionMotionSignal().CastId.IsValid())
 		return Result::Running;
 	FGameplayTag SkillTag = Node.Tag;
 	float SkillRange = Range;
 	bool bRangedMotion = false;
-	auto* Skill = Skills && SkillTag.IsValid() && Now >= ReadyTimes.FindRef(SkillTag)
-		? Skills->FindSkillItemByTagID(SkillTag) : nullptr;
-	if (Skills && !SkillTag.IsValid() && Actor->IsSummonedCompanion())
+	auto* Skill = SkillTag.IsValid() && Now >= ReadyTimes.FindRef(SkillTag)
+		? Transaction->FindSkillItemByTagID(SkillTag) : nullptr;
+	if (!SkillTag.IsValid() && Actor->IsSummonedCompanion())
 	{
 		// 驯服或复活的个体沿用原树攻击，装备和技能仍通过原角色模块执行。
 		for (const auto& Row : Actor->GetInheritedSummonAttacks())
 		{
 			if (Now < ReadyTimes.FindRef(Row.Skill)) continue;
-			Skill = Skills->FindSkillItemByTagID(Row.Skill);
+			Skill = Transaction->FindSkillItemByTagID(Row.Skill);
 			if (!Skill)
 			{
-				Skills->AddSkillItemsByTagID({Row.Skill});
-				Skill = Skills->FindSkillItemByTagID(Row.Skill);
+				Transaction->AddSkillItemsByTagID({Row.Skill});
+				Skill = Transaction->FindSkillItemByTagID(Row.Skill);
 				if (!Skill) { ReadyTimes.Add(Row.Skill, Now + 10.00); continue; }
 			}
 			SkillTag = Row.Skill;
@@ -251,7 +266,7 @@ ELxInstantInstructionResult ULxInstantCombatRuntime::UpdateCompanionInstruction(
 		if (!bNavigating && Now >= NextPathAttempt)
 		{
 			NextPathAttempt = Now + 0.50;
-			bOwnsMove = Behavior->RequestMoveToActor(Target, FMath::Max(Touch, StrikeRange * 0.90f), false);
+			bOwnsMove = Transaction->RequestMoveToActor(Target, FMath::Max(Touch, StrikeRange * 0.90f) * 0.01f, false);
 			if (!bOwnsMove && CompanionEvent == ELxInstantEvent::SummonAttack)
 			{
 				CompanionResult = false;
@@ -260,38 +275,41 @@ ELxInstantInstructionResult ULxInstantCombatRuntime::UpdateCompanionInstruction(
 		}
 		return Result::Running;
 	}
-	if (bOwnsMove) { Behavior->StopActiveMovement(); bOwnsMove = false; }
-	Behavior->SetDesiredFacingDirection(Offset);
-	if (!bOwnsFacing) { Behavior->AddFacingControlRequest(); bOwnsFacing = true; }
+	if (bOwnsMove) { Transaction->StopActiveMovement(); bOwnsMove = false; }
+	Transaction->SetDesiredFacingDirection(Offset);
+	if (!bOwnsFacing) { Transaction->AddFacingControlRequest(); bOwnsFacing = true; }
 	const FVector Facing = Offset.GetSafeNormal2D();
 	if (!Facing.IsNearlyZero() && FVector::DotProduct(Facing, Actor->GetActorForwardVector()) < 0.90)
 		return Result::Running;
 	if (Skill)
 	{
-		const auto Context = Casting->MakeSkillCastContext(Actor, Target, Target->GetActorLocation(), true, Facing, !Facing.IsNearlyZero());
+		const auto Context = Transaction->MakeSkillCastContext(Actor, Target, Target->GetActorLocation(), true, Facing, !Facing.IsNearlyZero());
 		if (bRangedMotion)
 		{
-			Behavior->SetBehaviorMotion(ELxCharacterMotionType::RangedAttack);
+			Transaction->SetBehaviorMotion(ELxCharacterMotionType::RangedAttack);
 			bOwnsRangedMotion = true;
 		}
-		const bool bStarted = Equipment && Equipment->IsBasicAttackSkill(SkillTag)
-			? Equipment->TryStartBasicAttack(SkillTag) : Casting->ReleaseSkillItemDirectly(Skill, Context);
+		const bool bStarted = Transaction->IsBasicAttackSkill(SkillTag)
+			? Transaction->Attack(SkillTag) : Transaction->ReleaseSkillItemDirectly(Skill, Context);
 		if (!bStarted)
 		{
-			if (bOwnsRangedMotion) Behavior->SetBehaviorMotion(ELxCharacterMotionType::None);
+			if (bOwnsRangedMotion) Transaction->SetBehaviorMotion(ELxCharacterMotionType::None);
 			bOwnsRangedMotion = false;
 			ReadyTimes.Add(SkillTag, Now + 1.00);
 			return Result::Running;
 		}
 	}
-	else if (!Equipment || !Equipment->TryStartBasicAttack({}))
+	else if (Transaction->HasMeleeWeapon() || Transaction->SupportsPunch())
 	{
-		if (Equipment && (Equipment->HasMeleeWeapon() || Equipment->SupportsPunch())) return Result::Failed;
+		if (!Transaction->Attack({})) return Result::Failed;
+	}
+	else
+	{
 		if (Now < NextNaturalAttack) return Result::Running;
 		NextNaturalAttack = Now + 1.00;
 		return FLxCompanionCombat::Strike(Actor, Target, Configuration->UnarmedDamage) ? Result::Completed : Result::Failed;
 	}
-	OwnedCast = Behavior->GetCurrentActionMotionSignal().CastId;
+	OwnedCast = Transaction->GetCurrentActionMotionSignal().CastId;
 	return OwnedCast.IsValid() ? Result::Running : Result::Completed;
 }
 

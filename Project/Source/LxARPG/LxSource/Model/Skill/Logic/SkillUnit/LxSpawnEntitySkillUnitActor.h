@@ -54,6 +54,13 @@ public:
 	FOnLxSpawnedEntityTargetEvent OnEntityKilledTarget;
 
 protected:
+	/** 纯表现载体不采集自身的重叠事件，召唤实体独立上报的命中事件仍可转发。 */
+	virtual bool RequiresOverlapEventSources() const override { return bUseOverlapDetection; }
+
+	/** 依赖碰撞判定的单元保持开启。仅在充能等纯表现蓝图中关闭。 */
+	UPROPERTY(EditDefaultsOnly, AdvancedDisplay, Category="技能单元|碰撞检测", DisplayName="启用自身重叠检测")
+	bool bUseOverlapDetection = true;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="技能单元|组件", DisplayName="生命周期组件")
 	TObjectPtr<ULxSkillLifeComponent> LifeComponent;
 

@@ -1,4 +1,5 @@
 #include "LxHouseRaid.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxPlayerBuilding.h"
 #include "LxHouseControl.h"
 #include "LxSource/Model/Attribute/Logic/LxCharacterBaseAttributeSet.h"
@@ -10,23 +11,22 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/LineBatchComponent.h"
 #include "Net/UnrealNetwork.h"
-#include "TimerManager.h"
+#include "LxSource/Systems/WorldInfo/LxWorldScheduler.h"
 #include "LxSource/World/AISpawn/LxSceneSpawner.h"
+#include "LxSource/World/Spawn/LxActorSpawnQueueSubsystem.h"
 #include "LxSource/Player/Characters/LxAICharacter.h"
 #include "LxSource/Player/Characters/LxPlayerCharacter.h"
 #include "LxSource/Player/Controllers/LxAIController.h"
 #include "LxSource/Player/Controllers/LxPlayerController.h"
-#include "LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
-#include "LxSource/Model/Effect/Logic/LxCharacterEffectProcessComponent.h"
-#include "LxSource/Model/Effect/Logic/LxCharacterEffectTransferComponent.h"
 
 namespace LxRaid
 {
     /** 倒地的怪物交由角色死亡流程清理。 */
     bool Alive(const ALxAICharacter* Mob)
     {
-        return IsValid(Mob) && !Mob->IsActorBeingDestroyed() && Mob->GetCharacterAttributeComponent()
-            && Mob->GetCharacterAttributeComponent()->IsCharacterAlive() && Mob->GetCurrentHealthRatio()>0;
+        if (!IsValid(Mob) || Mob->IsActorBeingDestroyed()) return false;
+        const auto* Transaction = Mob->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+        return Transaction && Transaction->IsCharacterAlive() && Mob->GetCurrentHealthRatio() > 0.00f;
     }
     /** 安全区保守判定，跨界住宅同样受到保护。 */
     bool Touches(const ATriggerBox* Volume, const FBox& Bounds)
@@ -77,19 +77,23 @@ void ULxHouseRaid::BeginPlay()
     if(H&&H->HasAuthority())
     {
         bWild=IsWildSite(GetWorld(),LxRaid::CenterOf(*H),H->Side);
-        GetWorld()->GetTimerManager().SetTimer(Timer,this,&ULxHouseRaid::Poll,.50f,true);
+        LastPollSeconds = GetWorld()->GetTimeSeconds();
+        Timer = GetWorld()->GetSubsystem<ULxWorldScheduler>()->Add(this, FSimpleDelegate::CreateUObject(this, &ThisClass::Poll), 0.50, ELxWork::Scene, true);
     }
 }
 
 void ULxHouseRaid::EndPlay(EEndPlayReason::Type Reason)
 {
-    GetWorld()->GetTimerManager().ClearTimer(Timer);
+    if (auto* Queue = GetWorld()->GetSubsystem<ULxWorldScheduler>()) Queue->Cancel(Timer);
     if(GetOwner()->HasAuthority()) StopWave();
     Super::EndPlay(Reason);
 }
 
 void ULxHouseRaid::Poll()
 {
+    const double Now = GetWorld()->GetTimeSeconds();
+    const double Step = FMath::Max(0.00, Now - LastPollSeconds);
+    LastPollSeconds = Now;
     auto* H=CastChecked<ALxPlayerBuilding>(GetOwner());
     const FVector Center=LxRaid::CenterOf(*H);
     ALxPlayerCharacter* Player=nullptr;
@@ -100,37 +104,29 @@ void ULxHouseRaid::Poll()
             auto* PC=Cast<ALxPlayerController>(It->Get());
             if(!IsValid(PC)||PC->GetSessionCharacterIndex()!=H->Resident) continue;
             auto* P=Cast<ALxPlayerCharacter>(PC->GetPawn());
-            if(P&&P->GetCharacterAttributeComponent()&&P->GetCharacterAttributeComponent()->IsCharacterAlive()&&
-               FVector::Dist(P->GetActorLocation(),Center)<=Presence*100) Player=P;
+            const auto* Transaction = P ? P->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+            if (Transaction && Transaction->IsCharacterAlive() &&
+                FVector::Dist(P->GetActorLocation(),Center) <= Presence * 100.00) Player = P;
             break;
         }
     }
     if(Player) bWild=IsWildSite(GetWorld(),Center,H->Side);
     if(!Player||!Enabled||!bWild||H->Pieces.IsEmpty())
     {
-        if(bRaiding) StopWave();
+        if(bRaiding||bWaveSpawnPending) StopWave();
         return;
     }
 
-    double Now=GetWorld()->GetTimeSeconds();
     if(!bRaiding)
     {
-        Elapsed+=.50;
+        if(bWaveSpawnPending) return;
+        Elapsed += Step;
         if(Elapsed<FMath::Max(Interval,1.f)) return;
-        BeginWave(*H,Center);
-        if(!bRaiding)
-        {
-            // 地形暂不可达时延迟重试，不持续扫描刷怪点。
-            Elapsed=Interval-30.00;
-            return;
-        }
-        Elapsed=0.00;
-        Deadline=Now+Duration;
-        if(auto* Control=Player->GetController()->FindComponentByClass<ULxHouseControl>())
-            Control->ClientHouseNotice(TEXT("哥布林正在袭击你的住宅！"));
+        BeginWave(*H,*Player,Center);
+        return;
     }
     Attackers.RemoveAll([](const FLxHouseAttacker& Unit){ return !LxRaid::Alive(Unit.Mob.Get()); });
-    if(Attackers.IsEmpty()||Now>=Deadline) { StopWave(); return; }
+    if((Attackers.IsEmpty()&&!bWaveSpawnPending)||Now>=Deadline) { StopWave(); return; }
     if(Now>=NextShot)
     {
         NextShot=Now+2.00;
@@ -140,16 +136,48 @@ void ULxHouseRaid::Poll()
         if(LxRaid::Alive(Unit.Mob.Get())) Approach(*H,Unit,Now);
 }
 
-void ULxHouseRaid::BeginWave(ALxPlayerBuilding& House,FVector Center)
+void ULxHouseRaid::BeginWave(ALxPlayerBuilding& House,ALxPlayerCharacter& Player,FVector Center)
 {
+    auto* Queue=GetWorld()->GetSubsystem<ULxActorSpawnQueueSubsystem>();
+    if(!Queue) return;
+    const int32 Start=FMath::RandRange(0,7);
+    const TSharedRef<int32> NextDirection=MakeShared<int32>(0);
+    const uint32 Revision=++WaveRevision;
+    // 地形暂不可达时延迟重试，不持续扫描刷怪点。首只成功后才开始计时。
+    Elapsed=Interval-30.00;
+    for(int32 Index=0;Index<2;++Index)
+    {
+        bWaveSpawnPending=Queue->Enqueue([Weak=TWeakObjectPtr<ULxHouseRaid>(this),
+            WeakHouse=TWeakObjectPtr<ALxPlayerBuilding>(&House), WeakPlayer=TWeakObjectPtr<ALxPlayerCharacter>(&Player),
+            Center,Start,NextDirection,Revision,bLast=Index==1](UWorld&)
+        {
+            auto* Raid=Weak.Get();
+            auto* CurrentHouse=WeakHouse.Get();
+            auto* CurrentPlayer=WeakPlayer.Get();
+            if(!Raid||Raid->WaveRevision!=Revision) return;
+            if(bLast) Raid->bWaveSpawnPending=false;
+            if(!IsValid(CurrentHouse)||CurrentHouse->IsActorBeingDestroyed()||CurrentHouse->Pieces.IsEmpty()
+                ||!IsValid(CurrentPlayer)||!CurrentPlayer->FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive()
+                ||!Raid->Enabled||!Raid->bWild
+                ||FVector::DistSquared(CurrentPlayer->GetActorLocation(),Center)>FMath::Square(Raid->Presence*100.00))
+                return;
+            Raid->SpawnWaveAttacker(*CurrentHouse,*CurrentPlayer,Center,Start,*NextDirection);
+        });
+        if(!bWaveSpawnPending) break;
+    }
+}
+
+void ULxHouseRaid::SpawnWaveAttacker(ALxPlayerBuilding& House,ALxPlayerCharacter& Player,
+    FVector Center,int32 Start,int32& NextDirection)
+{
+    if(NextDirection>=8) return;
     UClass* Type=Monster.LoadSynchronous();
-    if(!Type) return;
+    if(!Type) { NextDirection=8; return; }
     const auto* Default=Type->GetDefaultObject<ALxAICharacter>();
     float HalfHeight=Default->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-    const int Start=FMath::RandRange(0,7);
-    for(int i=0;i<8&&Attackers.Num()<2;++i)
+    while(NextDirection<8)
     {
-        FVector Dir=FRotator(0,(Start+i*3)*45,0).Vector();
+        const FVector Dir=FRotator(0,(Start+NextDirection++*3)*45,0).Vector();
         FVector P=Center+Dir*(House.Side*50+450)/FMath::Max(FMath::Abs(Dir.X),FMath::Abs(Dir.Y));
         FHitResult Hit;
         if(!IsWildSite(GetWorld(),P,2.f)||
@@ -164,18 +192,29 @@ void ULxHouseRaid::BeginWave(ALxPlayerBuilding& House,FVector Center)
         {
             UE_LOG(LogTemp,Warning,TEXT("住宅袭击需要可正常死亡的怪物，请检查 %s"),*Type->GetName());
             Mob->Destroy();
-            break;
+            NextDirection=8;
+            return;
         }
         Mob->Tags.AddUnique(TEXT("住宅袭击"));
         Attackers.AddDefaulted_GetRef().Mob=Mob;
+        if(!bRaiding)
+        {
+            bRaiding=true;
+            Elapsed=0.00;
+            Deadline=GetWorld()->GetTimeSeconds()+Duration;
+            SetComponentTickEnabled(true);
+            House.ForceNetUpdate();
+            if(auto* Control=Player.GetController()?Player.GetController()->FindComponentByClass<ULxHouseControl>():nullptr)
+                Control->ClientHouseNotice(TEXT("哥布林正在袭击你的住宅！"));
+        }
+        return;
     }
-    bRaiding=!Attackers.IsEmpty();
-    SetComponentTickEnabled(bRaiding);
-    House.ForceNetUpdate();
 }
 
 void ULxHouseRaid::StopWave()
 {
+    ++WaveRevision;
+    bWaveSpawnPending=false;
     SetComponentTickEnabled(false);
     for(auto& Unit:Attackers) if(LxRaid::Alive(Unit.Mob.Get())) Unit.Mob->Destroy();
     Attackers.Reset();
@@ -269,9 +308,8 @@ void ULxHouseRaid::Approach(ALxPlayerBuilding& House,FLxHouseAttacker& Unit,doub
 
 void ULxHouseRaid::Defend(ALxPlayerBuilding& House,ALxPlayerCharacter& Player)
 {
-    auto* Process=Player.GetCharacterEffectProcessComponent();
-    auto* Transfer=Player.GetCharacterEffectTransferComponent();
-    if(!Process||!Transfer) return;
+    auto* Transaction = Player.FindComponentByClass<ULxCharacterDataTransactionComponent>();
+    if (!Transaction) return;
     for(int i=0;i<House.Pieces.Num();++i)
     {
         if(House.Pieces[i].Kind!=TEXT("民用防御塔")) continue;
@@ -299,15 +337,15 @@ void ULxHouseRaid::Defend(ALxPlayerBuilding& House,ALxPlayerCharacter& Player)
         Base.SourceContext.SourceObject=&House;
         Base.ApplyPolicy=ELxEffectPackageApplyPolicy::Instant;
         FLxResourceAttributeData Health;
-        const auto* Attributes=Target->GetCharacterAttributeComponent()->GetRuntimeAttributeSet();
+        const auto* Attributes=Target->FindComponentByClass<ULxCharacterDataTransactionComponent>();
         if(!Attributes||!Attributes->GetResourceAttribute(LxTag_Attribute_Resource_Health,Health)) continue;
         Base.DamageEffects.AddDefaulted_GetRef().DamageValue=FMath::Max(1.f,float(Health.ValueLimit)*ShotFraction);
-        if(!Process->BuildOutgoingEffectPackage(Base,Target,Out)) continue;
+        if(!Transaction->BuildOutgoingEffectPackage(Base,Target,Out)) continue;
         const FVector End=Target->GetActorLocation();
         Out.Impact.Direction=(End-Start).GetSafeNormal();
         Out.Impact.Point=End;
         Out.Impact.bHasPoint=true;
-        Transfer->SendEffectPackageToTarget(Out,Target);
+        Transaction->SendEffectPackageToTarget(Out,Target);
         Pulse(Start,End,true);
     }
 }

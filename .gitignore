@@ -20,3 +20,13 @@ Saved/
 Thumbs.db
 *.log
 /LoginServer/build/
+__pycache__/
+*.pyc
+
+# 本地安装的第三方插件和生成的地形数据
+/Project/Plugins/DLSS/
+/Project/Plugins/StreamlineNGXCommon/
+/Project/Plugins/TerrainSurface/Resources/GrassCover.bin
+
+# 本地迁移备份不参与源码构建
+/Project/迁移/排除源码/

@@ -23,15 +23,19 @@ bool ULxInteractionTreeAssetFactory::ConfigureExchangeTree(ULxInteractionTreeAss
 	const FText& Greeting, const TArray<FLxItemExchangeRecipe>& Recipes, const TArray<FText>& RecipeLabels,
 	const TArray<FName>& Sections)
 {
-	if (!Asset || !Asset->Nodes.IsEmpty() || !Asset->Roots.IsEmpty() || Recipes.IsEmpty()
+	if (!Asset || !Asset->Nodes.IsEmpty() || !Asset->Roots.IsEmpty()
 		|| Recipes.Num() != RecipeLabels.Num() || Recipes.Num() != Sections.Num()) return false;
 	auto* Graph = Cast<ULxInteractionTreeEdGraph>(Asset->EditorGraph);
 	if (!Graph) return false;
 
 	Asset->Modify();
 	const FLxInteractionTreeFeatures PreviousFeatures = Asset->Features;
-	Asset->Features.bEnableItemTransfer = true;
-	Asset->Features.MultipleNodeTypes.Add(ELxInteractionActionType::ItemTransfer);
+	// 纯委托或路线说明也可用空配方初始化普通对话入口。
+	if (!Recipes.IsEmpty())
+	{
+		Asset->Features.bEnableItemTransfer = true;
+		Asset->Features.MultipleNodeTypes.Add(ELxInteractionActionType::ItemTransfer);
+	}
 
 	// 创建资产节点并按数组顺序连接，再用同一份数据建立可视编辑图。
 	const auto AddNode = [Asset](ELxInteractionActionType Type, const FText& Prompt, ULxInteractionTreeNodeData* Parent)
@@ -163,3 +167,70 @@ bool ULxInteractionTreeAssetFactory::AppendExchangeRecipes(ULxInteractionTreeAss
 	return true;
 }
 
+bool ULxInteractionTreeAssetFactory::AppendService(ULxInteractionTreeAsset* Asset, const FText& Label,
+	ELxInteractionActionType Type, FGameplayTag TaughtProfession)
+{
+	const bool bProfession = Type == ELxInteractionActionType::LearnProfession;
+	const bool bTrade = Type == ELxInteractionActionType::TradeContainer;
+	if (bProfession ? !TaughtProfession.IsValid() : (!bTrade && Type != ELxInteractionActionType::FunctionPage)) return false;
+	FText Error;
+	if (!Asset || Asset->Roots.Num() != 1 || Label.IsEmpty() || !Asset->ValidateTree(Error)) return false;
+	auto* Root = Asset->FindNode(Asset->Roots[0]);
+	auto* Graph = Cast<ULxInteractionTreeEdGraph>(Asset->EditorGraph);
+	if (!Root || Root->Type != ELxInteractionActionType::Entrance || !Graph) return false;
+	UEdGraphPin* ParentPin = nullptr;
+	int32 Column = 0;
+	int32 Bottom = 0;
+	int32 LastOrder = 0;
+	for (UEdGraphNode* Node : Graph->Nodes)
+	{
+		auto* Entry = Cast<ULxInteractionTreeEdGraphNode>(Node);
+		if (!Entry || !Entry->Data) continue;
+		if (Entry->Data->Type == Type && (!bProfession || Entry->Data->TaughtProfession == TaughtProfession)) return false;
+		LastOrder = FMath::Max(LastOrder, Entry->Data->OptionOrder);
+		Bottom = FMath::Max(Bottom, Entry->NodePosY);
+		if (Entry->Data == Root)
+		{
+			Column = Entry->NodePosX;
+			ParentPin = Entry->FindPin(TEXT("子项"));
+		}
+	}
+	if (!ParentPin || LastOrder == MAX_int32) return false;
+	Asset->Modify();
+	Root->Modify();
+	const FLxInteractionTreeFeatures PreviousFeatures = Asset->Features;
+	if (bProfession)
+	{
+		Asset->Features.bEnableProfessionLearning = true;
+		Asset->Features.MultipleNodeTypes.Add(Type);
+	}
+	else if (bTrade) Asset->Features.bEnableTradeContainer = true;
+	else Asset->Features.bEnableFunctionPage = true;
+	auto* Page = NewObject<ULxInteractionTreeNodeData>(Asset, NAME_None, RF_Transactional);
+	Page->NodeId = FGuid::NewGuid();
+	Page->Type = Type;
+	Page->TaughtProfession = TaughtProfession;
+	Page->PromptText = Label;
+	Page->OptionOrder = LastOrder + 1;
+	Asset->Nodes.Add(Page);
+	Root->Children.Add(Page->NodeId);
+	if (!Asset->ValidateTree(Error))
+	{
+		Asset->Features = PreviousFeatures;
+		Asset->Nodes.Pop();
+		Root->Children.Pop();
+		return false;
+	}
+	Graph->Modify();
+	ParentPin->GetOwningNode()->Modify();
+	FGraphNodeCreator<ULxInteractionTreeEdGraphNode> Creator(*Graph);
+	auto* GraphNode = Creator.CreateNode();
+	GraphNode->Data = Page;
+	GraphNode->NodePosX = Column + 320;
+	GraphNode->NodePosY = Bottom + 160;
+	Creator.Finalize();
+	ParentPin->MakeLinkTo(GraphNode->FindPin(TEXT("父项")));
+	Graph->NotifyGraphChanged();
+	Asset->MarkPackageDirty();
+	return true;
+}

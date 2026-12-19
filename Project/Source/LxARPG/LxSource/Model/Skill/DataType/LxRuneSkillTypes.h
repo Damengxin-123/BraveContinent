@@ -9,7 +9,8 @@ enum class ELxRuneCategory : uint8
 {
 	Effect UMETA(DisplayName="效果"),
 	DamageModifier UMETA(DisplayName="伤害修饰"),
-	EffectModifier UMETA(DisplayName="效果修饰")
+	EffectModifier UMETA(DisplayName="效果修饰"),
+	Production UMETA(DisplayName="生活生产")
 };
 
 /** 已学符文列表中需要展示的静态资料。 */
@@ -70,6 +71,10 @@ struct LXARPG_API FLxRuneSkillRecipe
 	/** 按左到右排列的阶段。 */
 	UPROPERTY(SaveGame, BlueprintReadWrite, Category="技能|符文", DisplayName="技能阶段")
 	TArray<FLxRuneSkillStage> Stages;
+
+	/** 封装时实际借用了法典的额外槽位，卸下法典后暂时不能施放。 */
+	UPROPERTY(SaveGame)
+	bool bRequiresTome = false;
 
 	/** 判断配方是否变化，原物品已匹配时复用流程。 */
 	bool operator==(const FLxRuneSkillRecipe& Other) const = default;

@@ -8,11 +8,16 @@
 #include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionLandscapeGrassOutput.h"
 #include "Materials/MaterialExpressionLandscapeLayerSample.h"
+#include "Materials/MaterialExpressionLandscapeVisibilityMask.h"
 #include "Materials/MaterialExpressionLandscapeLayerBlend.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialExpressionWorldPosition.h"
+#include "Materials/MaterialExpressionCameraPositionWS.h"
+#include "Materials/MaterialExpressionDistance.h"
+#include "Materials/MaterialExpressionLinearInterpolate.h"
 #include "Materials/MaterialExpressionVertexNormalWS.h"
+#include "Materials/MaterialExpressionTextureCoordinate.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialExpressionTextureSampleParameter2D.h"
@@ -34,6 +39,61 @@ using FNode = UMaterialExpression;
 FName Param(int32 Slot, const TCHAR* Field)
 {
     return FName(*FString::Printf(TEXT("地表_%d_%s"), Slot, Field));
+}
+
+/** 已校验图层的生成顺序与共享边界数据。 */
+struct FConfiguredLayer
+{
+    /** 原始素材和植被引用。 */
+    const FTerrainLayerSettings* Source;
+    /** 图层所属的自动或手刷组。 */
+    ETerrainCoverage Rule;
+    /** 高度或坡度的主体区间。 */
+    FFloatInterval Range;
+    /** 两端实际使用的过渡全宽。 */
+    float LowerWidth, UpperWidth;
+
+    /** 仅将启用的贴图交给共用地表节点生成器。 */
+    FTerrainSurface SurfaceData() const
+    {
+        FTerrainSurface S;
+        S.ColorMap=Source->ColorMap;
+        S.NormalMap=Source->bUseNormal ? Source->NormalMap.Get() : nullptr;
+        S.RoughMap=Source->bUseRoughness ? Source->RoughMap.Get() : nullptr;
+        S.MetalMap=Source->bUseMetallic ? Source->MetalMap.Get() : nullptr;
+        S.TileMeters=Source->TileMeters;
+        S.Rough=Source->Roughness;
+        S.Metal=Source->Metallic;
+        return S;
+    }
+};
+
+/** 精确相接的两层共享较窄的接缝，两个掩码在接缝内互补。 */
+TArray<FConfiguredLayer> GatherLayers(const UTerrainSurfaceMaterial& A)
+{
+    TArray<FConfiguredLayer> Result;
+    auto AddBands=[&](const auto& Layers, ETerrainCoverage Rule)
+    {
+        for (const auto& L : Layers)
+        {
+            if (!L.bEnabled) continue;
+            const float Width=FMath::Min(L.Transition,L.Range.Max-L.Range.Min);
+            float Lo=Width, Hi=Width;
+            for (const auto& Other : Layers)
+            {
+                if (!Other.bEnabled) continue;
+                const float Shared=FMath::Min(Other.Transition,Other.Range.Max-Other.Range.Min);
+                if (Other.Range.Max==L.Range.Min) Lo=FMath::Min(Lo,Shared);
+                if (Other.Range.Min==L.Range.Max) Hi=FMath::Min(Hi,Shared);
+            }
+            Result.Add({&L,Rule,L.Range,Lo,Hi});
+        }
+    };
+    AddBands(A.HeightLayers,ETerrainCoverage::Height);
+    AddBands(A.SlopeLayers,ETerrainCoverage::Slope);
+    for (const auto& P : A.PaintLayers)
+        if (P.bEnabled) Result.Add({&P,ETerrainCoverage::Paint,FFloatInterval(0,1),0,0});
+    return Result;
 }
 
 /** 按结构签名决定是否重建，阈值、贴图和颜色通过实例更新。 */
@@ -100,7 +160,7 @@ struct FSurfaceGraph
     }
 
     /** 从已有属性函数或独立通道构造地表。 */
-    FNode* Surface(int32 Slot, const FTerrainSurface& S)
+    FNode* Surface(int32 Slot, const FTerrainSurface& S, const FTerrainLayerSettings* Layer=nullptr)
     {
         if (S.SurfaceFunction)
         {
@@ -116,6 +176,22 @@ struct FSurfaceGraph
                 {{TEXT("Pos"),Node<UMaterialExpressionWorldPosition>()},{TEXT("Meters"),Scalar(Slot,TEXT("平铺"),S.TileMeters)}}, CMOT_Float2);
         }
         N->BaseColor.Connect(0, S.ColorMap ? Texture(Slot,TEXT("颜色图"),S.ColorMap,UV) : Vector(Slot,TEXT("颜色"),S.Color));
+        if (Layer && Layer->bUseDistantGrass)
+        {
+            auto* Position=Node<UMaterialExpressionWorldPosition>();
+            auto* Distance=Node<UMaterialExpressionDistance>();
+            Distance->A.Connect(0,Position);
+            Distance->B.Connect(0,Node<UMaterialExpressionCameraPositionWS>());
+            auto* FarUV=Math(TEXT("return P.xy / (100.0 * max(Tile,0.01));"),
+                {{TEXT("P"),Position},{TEXT("Tile"),Scalar(Slot,TEXT("远草平铺"),Layer->DistantGrassTileMeters)}},CMOT_Float2);
+            auto* Blend=Node<UMaterialExpressionLinearInterpolate>();
+            Blend->A.Connect(0,N->BaseColor.Expression);
+            Blend->B.Connect(0,Texture(Slot,TEXT("远草图"),Layer->DistantGrassMap,FarUV));
+            Blend->Alpha.Connect(0,Math(TEXT("return smoothstep(Start,End,D*0.01);"),
+                {{TEXT("D"),Distance},{TEXT("Start"),Scalar(Slot,TEXT("远草起点"),Layer->DistantGrassFadeMeters.Min)},
+                 {TEXT("End"),Scalar(Slot,TEXT("远草终点"),Layer->DistantGrassFadeMeters.Max)}}));
+            N->BaseColor.Connect(0,Blend);
+        }
         const FVector V = S.Normal.GetSafeNormal(UE_SMALL_NUMBER,FVector::UpVector);
         N->Normal.Connect(0, S.NormalMap ? Texture(Slot,TEXT("法线图"),S.NormalMap,UV) : Vector(Slot,TEXT("法线"),FLinearColor(V.X,V.Y,V.Z)));
         N->Metallic.Connect(S.MetalMap ? 1 : 0, S.MetalMap ? Texture(Slot,TEXT("金属图"),S.MetalMap,UV) : Scalar(Slot,TEXT("金属"),S.Metal));
@@ -198,6 +274,122 @@ struct FSurfaceGraph
         Value->A.Connect(Index,Call);
         Value->ConstB=1.f;
         return Value;
+    }
+
+    /** 三组按基础、海拔、坡度、手刷优先级混合。植被复用完全相同的最终权重。 */
+    void BuildGrouped(const UTerrainSurfaceMaterial& A,const TArray<FConfiguredLayer>& Layers)
+    {
+        auto* One=Node<UMaterialExpressionConstant>();
+        One->R=1;
+        FNode* Zero=Node<UMaterialExpressionConstant>();
+        auto* Fallback=Node<UMaterialExpressionMakeMaterialAttributes>();
+        Fallback->BaseColor.Connect(0,Vector(-1,TEXT("兜底"),A.Fallback));
+        FNode* Result=Fallback;
+        TArray<FNode*> Surfaces, Alphas;
+        int32 Base=INDEX_NONE;
+        for (int32 I=0; I<Layers.Num(); ++I)
+        {
+            X=0; Y+=400;
+            Surfaces.Add(Surface(I,Layers[I].SurfaceData(),Layers[I].Source));
+            if (Layers[I].Rule==ETerrainCoverage::Paint && Layers[I].Source->Name==A.BasePaintLayer)
+            {
+                Base=I;
+                Result=Surfaces[I];
+            }
+        }
+        Alphas.SetNumZeroed(Layers.Num());
+        for (const ETerrainCoverage Rule : {ETerrainCoverage::Height,ETerrainCoverage::Slope,ETerrainCoverage::Paint})
+        {
+            FNode* Value=nullptr;
+            FNode* Total=Zero;
+            TArray<int32> Slots;
+            for (int32 I=0; I<Layers.Num(); ++I)
+            {
+                const auto& L=Layers[I];
+                if (L.Rule!=Rule) continue;
+                X=0; Y+=250;
+                Slots.Add(I);
+                if (Rule==ETerrainCoverage::Paint)
+                {
+                    auto* N=Node<UMaterialExpressionLandscapeLayerSample>();
+                    N->ParameterName=L.Source->Name;
+                    Alphas[I]=N;
+                    continue;
+                }
+                if (!Value)
+                {
+                    if (Rule==ETerrainCoverage::Height)
+                    {
+                        // 地形草固定网格使用 UV1 的局部高度，避免离屏像素深度重建产生海拔偏差。
+                        auto* Coordinates=Node<UMaterialExpressionTextureCoordinate>();
+                        Coordinates->CoordinateIndex=1;
+                        Value=Math(TEXT("#if defined(FIXED_GRID) && FIXED_GRID\nreturn WSDemote(TransformLocalPositionToWorld(Parameters,float3(0,0,H.y))).z*.01;\n#else\nreturn P.z*.01;\n#endif"),
+                            {{TEXT("P"),Node<UMaterialExpressionWorldPosition>()},{TEXT("H"),Coordinates}});
+                    }
+                    else Value=Math(TEXT("return degrees(acos(saturate(normalize(N).z)));"),{{TEXT("N"),Node<UMaterialExpressionVertexNormalWS>()}});
+                }
+                Alphas[I]=Math(TEXT("float l=Lw*.5,h=Hw*.5; float a=l>0?smoothstep(Lo-l,Lo+l,V):step(Lo,V); float b=h>0?1-smoothstep(Hi-h,Hi+h,V):1-step(Hi,V); return (Slope>0 && Lo<=0?1:a)*(Slope>0 && Hi>=90?1:b);"),
+                    {{TEXT("V"),Value},{TEXT("Lo"),Scalar(I,TEXT("下限"),L.Range.Min)},{TEXT("Hi"),Scalar(I,TEXT("上限"),L.Range.Max)},
+                     {TEXT("Lw"),Scalar(I,TEXT("下界过渡"),L.LowerWidth)},{TEXT("Hw"),Scalar(I,TEXT("上界过渡"),L.UpperWidth)},
+                     {TEXT("Slope"),Rule==ETerrainCoverage::Slope?One:Zero}});
+                Total=Math(TEXT("return A+B;"),{{TEXT("A"),Total},{TEXT("B"),Alphas[I]}});
+            }
+            if (Slots.IsEmpty()) continue;
+            FNode* Accumulated=Rule==ETerrainCoverage::Paint ? nullptr : Math(TEXT("return saturate(1-S);"),{{TEXT("S"),Total}});
+            for (int32 I : Slots)
+            {
+                if (Accumulated)
+                {
+                    FNode* W=Alphas[I];
+                    Accumulated=Math(TEXT("return A+B;"),{{TEXT("A"),Accumulated},{TEXT("B"),W}});
+                    Alphas[I]=Math(TEXT("return W/max(S,.000001);"),{{TEXT("W"),W},{TEXT("S"),Accumulated}});
+                }
+                auto* Blend=Node<UMaterialExpressionBlendMaterialAttributes>();
+                Blend->A.Connect(0,Result);
+                Blend->B.Connect(0,Surfaces[I]);
+                Blend->Alpha.Connect(0,Alphas[I]);
+                Result=Blend;
+            }
+        }
+        Material->GetExpressionInputForProperty(MP_MaterialAttributes)->Connect(0,Result);
+        // 地形组件含洞口时，引擎自动启用遮罩混合；所有表层共用同一份洞口权重。
+        auto* Visibility=Node<UMaterialExpressionLandscapeVisibilityMask>();
+        for (UMaterialExpression* Expression : Material->GetExpressions())
+            if (auto* Attributes=Cast<UMaterialExpressionMakeMaterialAttributes>(Expression))
+                Attributes->OpacityMask.Connect(0,Visibility);
+        TMap<ULandscapeGrassType*,FNode*> GrassWeights;
+        TArray<ULandscapeGrassType*> Ordered;
+        auto AddGrass=[&](int32 Slot,FNode* Weight)
+        {
+            TSet<ULandscapeGrassType*> InLayer;
+            for (ULandscapeGrassType* G : Layers[Slot].Source->GrassTypes)
+            {
+                if (!G || InLayer.Contains(G)) continue;
+                InLayer.Add(G);
+                if (FNode** Prior=GrassWeights.Find(G))
+                    *Prior=Math(TEXT("return saturate(A+B);"),{{TEXT("A"),*Prior},{TEXT("B"),Weight}});
+                else { GrassWeights.Add(G,Weight); Ordered.Add(G); }
+            }
+        };
+        FNode* Left=One;
+        for (int32 I=Layers.Num()-1; I>=0; --I)
+        {
+            if (!Layers[I].Source->GrassTypes.IsEmpty())
+                AddGrass(I,Math(TEXT("return A*B;"),{{TEXT("A"),Alphas[I]},{TEXT("B"),Left}}));
+            Left=Math(TEXT("return R*(1-A);"),{{TEXT("R"),Left},{TEXT("A"),Alphas[I]}});
+        }
+        if (Base!=INDEX_NONE) AddGrass(Base,Left);
+        if (!Ordered.IsEmpty())
+        {
+            auto* Output=Node<UMaterialExpressionLandscapeGrassOutput>();
+            Output->GrassTypes.Reset();
+            for (auto* Type : Ordered)
+            {
+                auto& G=Output->GrassTypes.Emplace_GetRef(Param(Output->GrassTypes.Num(),TEXT("植被")));
+                G.GrassType=Type;
+                G.Input.Connect(0,Math(TEXT("float w=saturate(W); return w*w;"),{{TEXT("W"),GrassWeights[Type]}}));
+            }
+        }
     }
 
     /** 按相同叠加顺序构造地表和最终植被覆盖权重。 */
@@ -367,6 +559,8 @@ void SetSurface(UTerrainSurfaceMaterial& A, int32 I, const FTerrainSurface& S)
 bool UTerrainSurfaceEditing::Rebuild(UTerrainSurfaceMaterial* A)
 {
     if (!A) return false;
+    if (A->bGroupedLayers && !A->CheckLayerSettings().IsEmpty()) return false;
+    const TArray<FConfiguredLayer> Grouped=A->bGroupedLayers ? GatherLayers(*A) : TArray<FConfiguredLayer>();
     FString Key=TEXT("2|")+GetPathNameSafe(A->ReferenceParameters);
     AppendKey(Key,A->Base);
     int32 GrassCount=A->Base.bEnabled && A->Base.Grass ? 1 : 0;
@@ -376,6 +570,22 @@ bool UTerrainSurfaceEditing::Rebuild(UTerrainSurfaceMaterial* A)
         Key+=FString::Printf(TEXT("|%d:%s:%d"),int32(L.Rule),*L.PaintName.ToString(),L.bReferenceSlope);
         Key+=FString::Printf(TEXT(":%d:%d"),int32(L.ReferenceMask),L.bOverrideReferenceValues);
         GrassCount+=L.bEnabled && L.Grass ? 1 : 0;
+    }
+    if (A->bGroupedLayers)
+    {
+        Key=TEXT("三组3|")+A->BasePaintLayer.ToString();
+        for (const auto& L : Grouped)
+        {
+            AppendKey(Key,L.SurfaceData());
+            if (L.Source->bUseDistantGrass)
+            {
+                const UTexture2D* T=L.Source->DistantGrassMap;
+                Key+=FString::Printf(TEXT("|远草:%d:%d:%d"),int32(T->CompressionSettings),int32(T->SRGB),int32(T->VirtualTextureStreaming));
+            }
+            Key+=FString::Printf(TEXT("|%d:%s"),int32(L.Rule),*L.Source->Name.ToString());
+            for (ULandscapeGrassType* G : L.Source->GrassTypes) Key+=TEXT("|草:")+GetPathNameSafe(G);
+        }
+        GrassCount=0; // 新配置已按去重后的地形草类型校验。
     }
     if (GrassCount>UMaterialExpressionLandscapeGrassOutput::MaxGrassTypes)
     {
@@ -389,14 +599,16 @@ bool UTerrainSurfaceEditing::Rebuild(UTerrainSurfaceMaterial* A)
         Parent=NewObject<UMaterial>(A,TEXT("GeneratedSurface"),RF_Public|RF_Transactional);
         A->GraphKey.Empty();
     }
-    if (A->GraphKey!=Key)
+    const bool bGraphChanged=A->GraphKey!=Key;
+    if (bGraphChanged)
     {
         Parent->Modify();
         Parent->PreEditChange(nullptr);
         UMaterialEditingLibrary::DeleteAllMaterialExpressions(Parent);
         Parent->bUseMaterialAttributes=true;
         FSurfaceGraph Graph{Parent};
-        Graph.Build(*A);
+        if (A->bGroupedLayers) Graph.BuildGrouped(*A,Grouped);
+        else Graph.Build(*A);
         Parent->PostEditChange();
         // 拓扑变化时保留地表函数的外观调值，槽位参数由下方重新写入。
         const auto OldScalars=A->ScalarParameterValues;
@@ -420,8 +632,25 @@ bool UTerrainSurfaceEditing::Rebuild(UTerrainSurfaceMaterial* A)
         A->GraphKey=Key;
     }
     A->SetVectorParameterValueEditorOnly(Param(-1,TEXT("兜底")),A->Fallback);
-    SetSurface(*A,0,A->Base);
-    for (int32 I=0; I<A->Layers.Num(); ++I)
+    for (int32 I=0; I<Grouped.Num(); ++I)
+    {
+        const auto& L=Grouped[I];
+        SetSurface(*A,I,L.SurfaceData());
+        if (L.Source->bUseDistantGrass)
+        {
+            A->SetTextureParameterValueEditorOnly(Param(I,TEXT("远草图")),L.Source->DistantGrassMap);
+            A->SetScalarParameterValueEditorOnly(Param(I,TEXT("远草平铺")),L.Source->DistantGrassTileMeters);
+            A->SetScalarParameterValueEditorOnly(Param(I,TEXT("远草起点")),L.Source->DistantGrassFadeMeters.Min);
+            A->SetScalarParameterValueEditorOnly(Param(I,TEXT("远草终点")),L.Source->DistantGrassFadeMeters.Max);
+        }
+        if (L.Rule==ETerrainCoverage::Paint) continue;
+        A->SetScalarParameterValueEditorOnly(Param(I,TEXT("下限")),L.Range.Min);
+        A->SetScalarParameterValueEditorOnly(Param(I,TEXT("上限")),L.Range.Max);
+        A->SetScalarParameterValueEditorOnly(Param(I,TEXT("下界过渡")),L.LowerWidth);
+        A->SetScalarParameterValueEditorOnly(Param(I,TEXT("上界过渡")),L.UpperWidth);
+    }
+    if (!A->bGroupedLayers) SetSurface(*A,0,A->Base);
+    for (int32 I=0; !A->bGroupedLayers && I<A->Layers.Num(); ++I)
     {
         const auto& L=A->Layers[I];
         SetSurface(*A,I+1,L);
@@ -436,6 +665,17 @@ bool UTerrainSurfaceEditing::Rebuild(UTerrainSurfaceMaterial* A)
         }
     }
     A->PostEditChange();
+    // 在实例参数就位后同步母材质与依赖实例的草图着色器，再通知地形重新导出权重。
+    if (bGraphChanged)
+    {
+        const auto Errors=UMaterialEditingLibrary::RecompileMaterial(Parent);
+        if (!Errors.IsEmpty())
+        {
+            A->GraphKey.Empty();
+            UE_LOG(LogTemp,Error,TEXT("地表草图材质编译失败：%s"),*FString::Join(Errors,TEXT("\n")));
+            return false;
+        }
+    }
     A->MarkPackageDirty();
     RefreshSurfaceLandscapes(A);
     return true;

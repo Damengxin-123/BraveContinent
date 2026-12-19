@@ -94,8 +94,12 @@ bool ULxInteractionTreeAsset::ValidateTree(FText& OutError) const
 		if (Node->Type == ELxInteractionActionType::ItemTransfer)
 		{
 			const FLxItemExchangeRecipe& Recipe = Node->ItemExchangeRecipe;
-			const bool bHasRecipe = Recipe.Reward.ItemIDTag.IsValid() || Recipe.Reward.ItemCount != 0 || !Recipe.Costs.IsEmpty();
-			if (bHasRecipe && (!Recipe.Reward.ItemIDTag.IsValid() || Recipe.Reward.ItemCount <= 0 || Recipe.Costs.IsEmpty()
+			const bool bHasReputation = Recipe.ReputationCost > 0 && Recipe.ReputationFaction > ELxReputationFaction::None
+				&& Recipe.ReputationFaction < ELxReputationFaction::Count;
+			const bool bHasRecipe = Recipe.Reward.ItemIDTag.IsValid() || Recipe.Reward.ItemCount != 0 || !Recipe.Costs.IsEmpty()
+				|| Recipe.ReputationCost != 0 || Recipe.ReputationFaction != ELxReputationFaction::None;
+			if (bHasRecipe && (!Recipe.Reward.ItemIDTag.IsValid() || Recipe.Reward.ItemCount <= 0 || (Recipe.Costs.IsEmpty() && !bHasReputation)
+				|| (!bHasReputation && (Recipe.ReputationCost != 0 || Recipe.ReputationFaction != ELxReputationFaction::None))
 				|| Recipe.Costs.ContainsByPredicate([](const FLxItemQuote& Cost) { return !Cost.ItemIDTag.IsValid() || Cost.ItemCount <= 0; })))
 			{
 				OutError = NSLOCTEXT("交互树", "InvalidExchangeRecipe", "物品兑换配方必须使用有效的消耗与产出物品，且数量大于零。");

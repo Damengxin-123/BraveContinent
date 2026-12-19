@@ -363,6 +363,12 @@ TArray<FLxCharacterRaceConfig> ULxMainMenuSubsystem::GetAvailableCharacterRaces(
 	TArray<FLxCharacterRaceConfig> Configs;
 	FString Error;
 	if (const ULxGameDataTablesManager* Manager = LxCharacterRace::GetConfiguredManager()) Manager->GetCharacterRaceConfigs(Configs, Error);
+	// 只向创建界面公开正式男女配置，避免测试行误入创建列表。
+	Configs.RemoveAll([](const FLxCharacterRaceConfig& Row)
+	{
+		const FName ID = Row.CharacterConfigID.GetTagName();
+		return ID != TEXT("角色配置.人类.男性.冒险者") && ID != TEXT("角色配置.人类.女性.冒险者");
+	});
 	return Configs;
 }
 
@@ -471,6 +477,12 @@ void ULxMainMenuSubsystem::CreateCharacter(const FString& Name, FGameplayTag Cha
 	ON_SCOPE_EXIT { NotifyMenuStateChanged(); };
 	if (bBusy || HasSession() || !EnsureStore()) return;
 	FLxCharacterSaveRecord Record;
+	if (!GetAvailableCharacterRaces().ContainsByPredicate([CharacterConfigID](const FLxCharacterRaceConfig& Row)
+		{ return Row.CharacterConfigID == CharacterConfigID; }))
+	{
+		Status = TEXT("请选择人类男性或人类女性。");
+		return;
+	}
 	if (!LxCharacterRace::CreateCharacterRecord(CharacterConfigID, Record, Status)) return;
 	const FGuid ID = Store->CreateCharacter(Name, Record);
 	if (!ID.IsValid()) { Status = TEXT("新建角色失败，请检查角色名称和存档目录。"); return; }
@@ -558,6 +570,14 @@ void ULxMainMenuSubsystem::EnterGame()
 	TStrongObjectPtr<ULxGameSaveData> Session(Store->ReadSession(SelectedCharacterID, SelectedWorldID));
 	ULxGameInstanceSubsystem* Global = GetGameInstance()->GetSubsystem<ULxGameInstanceSubsystem>();
 	if (!Session || !Global) { Status = Store->GetLastError(); return; }
+	if (auto* Account = GetGameInstance()->GetSubsystem<ULxAccountSyncSubsystem>(); Account && Account->IsLoggedIn())
+	{
+		if (!Account->OpenWorldEnvironment(SelectedWorldID, *Session))
+		{
+			Status = TEXT("无法读取服务端世界时间与天气，请检查存档服务并重试。");
+			return;
+		}
+	}
 	FLxCharacterSaveRecord* SessionRecord = Session->Players.Find(Character->Record.SaveID);
 	if (!SessionRecord || !ResolvePresentation(*SessionRecord)) return;
 	Character->Record = *SessionRecord;
@@ -597,6 +617,7 @@ bool ULxMainMenuSubsystem::PersistSession(const ULxGameSaveData* Data)
 	if (!Store) return false;
 	auto* Account = GetGameInstance()->GetSubsystem<ULxAccountSyncSubsystem>();
 	const bool bSyncWorld = Account && Account->IsLoggedIn();
+	if (bSyncWorld && !Account->SubmitWorldEnvironment(ActiveWorldID, Data->WorldTime, true)) return false;
 	if (bSyncWorld && !Account->PrepareHostWorldSave(ActiveWorldID, ActiveCharacterID, Data)) return false;
 	const bool bSaved = Store->SaveSession(ActiveCharacterID, ActiveWorldID, Data, ElapsedSeconds);
 	if (bSyncWorld) Account->ClearHostWorldSave();

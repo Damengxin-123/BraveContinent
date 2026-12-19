@@ -46,9 +46,6 @@ public:
 	FText GetLastError() const { return LastError; }
 
 private:
-	/** 自动化用例通过随机前缀隔离磁盘文件，不访问真实玩家设置。 */
-	friend struct FLxPlayerSettingsTestAccess;
-
 	/** 生成指定副本的固定平台存档槽名。 */
 	FString GetSlot(int32 Side) const;
 

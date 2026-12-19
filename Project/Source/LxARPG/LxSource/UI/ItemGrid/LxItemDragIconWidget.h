@@ -1,13 +1,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxItemDragIconWidget.generated.h"
 
 class UImage;
 
 UCLASS()
-class LXARPG_API ULxItemDragIconWidget : public UUserWidget
+class LXARPG_API ULxItemDragIconWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
 

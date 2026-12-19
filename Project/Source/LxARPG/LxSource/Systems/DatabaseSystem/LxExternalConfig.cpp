@@ -249,6 +249,9 @@ namespace
 
             auto* Attribute = Property.ContainerPtrToValuePtr<FLxCharacterAttributeCommonData>(&Config);
             const FLxCharacterAttributeIcons* Icons = Assets.AttributeIcons.Find(Attribute->AttributeIDTag.GetTagName());
+            // 旧角色资产表只配置了攻速图标。施法速度可独立配置，未指定时共用该图标。
+            if (!Icons && Attribute->AttributeIDTag == LxTag_Attribute_Combat_CastSpeed)
+                Icons = Assets.AttributeIcons.Find(LxTag_Attribute_Combat_AttackSpeed.GetTag().GetTagName());
             if (!Icons)
             {
                 UE_LOG(LogTemp, Error, TEXT("角色 %s 的资产配置缺少属性图标条目 %s。"),

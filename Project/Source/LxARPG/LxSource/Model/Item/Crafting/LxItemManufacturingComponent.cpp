@@ -1,9 +1,10 @@
 #include "LxItemManufacturingComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterItemManagementComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxManagedEquipmentModule.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxManagedBackpackModule.h"
 
 #include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
-#include "LxARPG/LxSource/Model/Content/Logic/LxCharacterContentComponent.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterBackpackComponent.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterEquipmentComponent.h"
 #include "LxARPG/LxSource/Model/Item/Logic/LxSafeItemOperations.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Equipment/LxEquipment.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
@@ -13,23 +14,20 @@
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxInteractionNode.h"
 #include "LxARPG/LxSource/Model/PlayerControl/Logic/LxPlayerInteractionModule.h"
 
-ULxItemManufacturingComponent::ULxItemManufacturingComponent()
+ULxManagedManufacturingModule::ULxManagedManufacturingModule()
 {
-    PrimaryComponentTick.bCanEverTick = false;
-    SetIsReplicatedByDefault(true);
     Random.GenerateNewSeed();
 }
 
-void ULxItemManufacturingComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+void ULxManagedManufacturingModule::OnModuleShutdown()
 {
     EndEquipmentService();
-    Super::EndPlay(EndPlayReason);
 }
 
-bool ULxItemManufacturingComponent::IsServiceValid(ULxFunctionPageInteractionComponent* Feature) const
+bool ULxManagedManufacturingModule::IsServiceValid(ULxFunctionPageInteractionComponent* Feature) const
 {
     const ALxPlayerCharacter* Player = Cast<ALxPlayerCharacter>(GetOwner());
-    ULxPlayerInteractionModule* Interaction = Player ? Player->GetPlayerInteractionComponent() : nullptr;
+    ULxPlayerInteractionModule* Interaction = Player ? ULxCharacterDataTransactionComponent::InteractionContext(Player) : nullptr;
     ULxInteractableComponent* NPC = IsValid(Feature) ? Feature->GetInteractableComponent() : nullptr;
     ULxInteractionNode* Node = IsValid(Feature) ? Feature->GetOwnerInteractionNode() : nullptr;
     return Interaction && NPC && IsValid(NPC->GetOwner()) && Node && Feature->IsEquipmentCraftingPage()
@@ -40,48 +38,49 @@ bool ULxItemManufacturingComponent::IsServiceValid(ULxFunctionPageInteractionCom
             || Feature->GetInteractionState() == ELxInteractionDataState::Interacting);
 }
 
-bool ULxItemManufacturingComponent::BeginEquipmentService(ULxFunctionPageInteractionComponent* Feature)
+bool ULxManagedManufacturingModule::BeginEquipmentService(ULxFunctionPageInteractionComponent* Feature)
 {
     EndEquipmentService();
     if (!IsServiceValid(Feature)) return false;
     ActiveService = Feature;
     if (const ALxPlayerCharacter* Player = Cast<ALxPlayerCharacter>(GetOwner()))
     {
-        Player->GetCharacterBackpackComponent()->OnDataChange.AddUObject(this, &ULxItemManufacturingComponent::HandleInventoryChanged);
-        Player->GetCharacterContentComponent()->GetEquipmentModule()->OnDataChange.AddUObject(this, &ULxItemManufacturingComponent::HandleInventoryChanged);
+        GetItemManager()->BackpackModule.Get()->OnDataChange.AddUObject(this, &ULxManagedManufacturingModule::HandleInventoryChanged);
+        GetItemManager()->EquipmentModule.Get()->OnDataChange.AddUObject(this, &ULxManagedManufacturingModule::HandleInventoryChanged);
     }
     OnManufacturingChanged.Broadcast();
     return true;
 }
 
-void ULxItemManufacturingComponent::EndEquipmentService()
+void ULxManagedManufacturingModule::EndEquipmentService()
 {
     if (const ALxPlayerCharacter* Player = Cast<ALxPlayerCharacter>(GetOwner()))
     {
-        if (Player->GetCharacterBackpackComponent()) Player->GetCharacterBackpackComponent()->OnDataChange.RemoveAll(this);
-        if (Player->GetCharacterContentComponent() && Player->GetCharacterContentComponent()->GetEquipmentModule())
-            Player->GetCharacterContentComponent()->GetEquipmentModule()->OnDataChange.RemoveAll(this);
+        if (GetItemManager()->BackpackModule.Get()) GetItemManager()->BackpackModule.Get()->OnDataChange.RemoveAll(this);
+        if (GetItemManager() && GetItemManager()->EquipmentModule.Get())
+            GetItemManager()->EquipmentModule.Get()->OnDataChange.RemoveAll(this);
     }
     ActiveService.Reset();
+    SelectedGemIndex = 0;
     SelectedID.Invalidate();
     SelectedNormalEntryIndex = INDEX_NONE;
     LastResult = FLxEquipmentCraftResult();
     OnManufacturingChanged.Broadcast();
 }
 
-ULxItemSlotData* ULxItemManufacturingComponent::FindOwnedEquipment(const FGuid& ID) const
+ULxItemSlotData* ULxManagedManufacturingModule::FindOwnedEquipment(const FGuid& ID) const
 {
     const ALxPlayerCharacter* Player = Cast<ALxPlayerCharacter>(GetOwner());
-    if (!Player || !ID.IsValid() || !Player->GetCharacterBackpackComponent() || !Player->GetCharacterContentComponent()) return nullptr;
-    TArray<TObjectPtr<ULxItemSlotData>> Slots = Player->GetCharacterBackpackComponent()->GetAllItems();
-    if (auto* Module = Player->GetCharacterContentComponent()->GetEquipmentModule()) Slots.Append(Module->GetEquipmentSlots());
+    if (!Player || !ID.IsValid() || !GetItemManager()->BackpackModule.Get() || !GetItemManager()) return nullptr;
+    TArray<TObjectPtr<ULxItemSlotData>> Slots = GetItemManager()->BackpackModule.Get()->GetAllItems();
+    if (auto* Module = GetItemManager()->EquipmentModule.Get()) Slots.Append(Module->GetEquipmentSlots());
     for (ULxItemSlotData* Slot : Slots)
         if (ULxEquipment* Equipment = Slot ? Cast<ULxEquipment>(Slot->GetItem()) : nullptr;
             Equipment && Equipment->ItemIsValid() && Equipment->GetInstanceID() == ID) return Slot;
     return nullptr;
 }
 
-bool ULxItemManufacturingComponent::SelectEquipment(ULxItemSlotData* Slot)
+bool ULxManagedManufacturingModule::SelectEquipment(ULxItemSlotData* Slot)
 {
     FText Reason;
     if (!CanSelectEquipment(Slot, Reason)) return false;
@@ -93,7 +92,7 @@ bool ULxItemManufacturingComponent::SelectEquipment(ULxItemSlotData* Slot)
     return true;
 }
 
-bool ULxItemManufacturingComponent::CanSelectEquipment(ULxItemSlotData* Slot, FText& OutReason) const
+bool ULxManagedManufacturingModule::CanSelectEquipment(ULxItemSlotData* Slot, FText& OutReason) const
 {
     OutReason = FText::GetEmpty();
     if (bRequestPending || bExecuting || LxSafeItemOperations::IsSlotBusy(Slot))
@@ -116,7 +115,24 @@ bool ULxItemManufacturingComponent::CanSelectEquipment(ULxItemSlotData* Slot, FT
     return true;
 }
 
-void ULxItemManufacturingComponent::ClearSelection()
+bool ULxManagedManufacturingModule::IsGemService() const
+{
+    return ActiveService.IsValid() && ActiveService->GetCraftService().bGemSocketing;
+}
+
+void ULxManagedManufacturingModule::CycleGem()
+{
+    if (!IsGemService() || bRequestPending) return;
+    SelectedGemIndex = (SelectedGemIndex + 1) % ULxEquipment::GetSupportedGems().Num();
+    OnManufacturingChanged.Broadcast();
+}
+
+FGameplayTag ULxManagedManufacturingModule::GetSelectedGem() const
+{
+    return ULxEquipment::GetSupportedGems()[SelectedGemIndex];
+}
+
+void ULxManagedManufacturingModule::ClearSelection()
 {
     if (bRequestPending) return;
     SelectedID.Invalidate();
@@ -124,7 +140,7 @@ void ULxItemManufacturingComponent::ClearSelection()
     OnManufacturingChanged.Broadcast();
 }
 
-bool ULxItemManufacturingComponent::SelectNormalEntry(int32 EntryIndex)
+bool ULxManagedManufacturingModule::SelectNormalEntry(int32 EntryIndex)
 {
     ULxEquipment* Equipment = GetSelectedEquipment();
     if (bRequestPending || bExecuting || !IsServiceValid(ActiveService.Get()) || !Equipment
@@ -135,7 +151,7 @@ bool ULxItemManufacturingComponent::SelectNormalEntry(int32 EntryIndex)
     return true;
 }
 
-int32 ULxItemManufacturingComponent::GetSelectedNormalEntryIndex() const
+int32 ULxManagedManufacturingModule::GetSelectedNormalEntryIndex() const
 {
     const ULxEquipment* Equipment = GetSelectedEquipment();
     if (!Equipment || !Equipment->GetNormalEntries().IsValidIndex(SelectedNormalEntryIndex)) return INDEX_NONE;
@@ -145,25 +161,25 @@ int32 ULxItemManufacturingComponent::GetSelectedNormalEntryIndex() const
     return FLxEquipmentSaveRecord::StaticStruct()->CompareScriptStruct(&Current, &SelectedEntryState, 0) ? SelectedNormalEntryIndex : INDEX_NONE;
 }
 
-ULxItemSlotData* ULxItemManufacturingComponent::GetSelectedSlot() const { return FindOwnedEquipment(SelectedID); }
+ULxItemSlotData* ULxManagedManufacturingModule::GetSelectedSlot() const { return FindOwnedEquipment(SelectedID); }
 
-ULxEquipment* ULxItemManufacturingComponent::GetSelectedEquipment() const
+ULxEquipment* ULxManagedManufacturingModule::GetSelectedEquipment() const
 {
     ULxItemSlotData* Slot = GetSelectedSlot();
     return Slot ? Cast<ULxEquipment>(Slot->GetItem()) : nullptr;
 }
 
-int32 ULxItemManufacturingComponent::GetGoldCount() const
+int32 ULxManagedManufacturingModule::GetGoldCount() const
 {
     const ALxPlayerCharacter* Player = Cast<ALxPlayerCharacter>(GetOwner());
-    if (!Player || !Player->GetCharacterBackpackComponent()) return 0;
+    if (!Player || !GetItemManager()->BackpackModule.Get()) return 0;
     int64 Count = 0;
-    for (ULxItemSlotData* Slot : Player->GetCharacterBackpackComponent()->GetAllItems())
+    for (ULxItemSlotData* Slot : GetItemManager()->BackpackModule.Get()->GetAllItems())
         if (Slot && Slot->IsValid() && Slot->GetItem()->ItemIDTag() == LxTag_Item_Material_Currency_Gold) Count += Slot->GetItem()->ItemCount();
     return int32(FMath::Min<int64>(Count, MAX_int32));
 }
 
-TArray<FGameplayTag> ULxItemManufacturingComponent::GetEntryCandidates(ULxEquipment* Equipment) const
+TArray<FGameplayTag> ULxManagedManufacturingModule::GetEntryCandidates(ULxEquipment* Equipment) const
 {
     TArray<FGameplayTag> Result;
     if (!Equipment) return Result;
@@ -182,12 +198,35 @@ TArray<FGameplayTag> ULxItemManufacturingComponent::GetEntryCandidates(ULxEquipm
     return Result;
 }
 
-FLxEquipmentCraftQuote ULxItemManufacturingComponent::BuildQuote(ELxEquipmentCraftOperation Operation,
+FLxEquipmentCraftQuote ULxManagedManufacturingModule::BuildQuote(ELxEquipmentCraftOperation Operation,
     ULxEquipment* Equipment, ULxFunctionPageInteractionComponent* Feature, int32 EntryIndex) const
 {
     FLxEquipmentCraftQuote Quote;
     if (!IsServiceValid(Feature)) { Quote.Reason = FText::FromString(TEXT("请先与NPC交互打开装备打造")); return Quote; }
     if (!Equipment) { Quote.Reason = FText::FromString(TEXT("请将装备拖入或快速链接到打造格子")); return Quote; }
+    const bool bSocket = Operation == ELxEquipmentCraftOperation::SocketGem;
+    const bool bRemoveGem = Operation == ELxEquipmentCraftOperation::RemoveGem;
+    if (Feature->GetCraftService().bGemSocketing != (bSocket || bRemoveGem))
+    {
+        Quote.Reason = NSLOCTEXT("GemSocket", "WrongService", "当前工坊不提供此项服务");
+        return Quote;
+    }
+    if (bSocket || bRemoveGem)
+    {
+        const auto* Player = CastChecked<ALxPlayerCharacter>(GetOwner());
+        const auto* Backpack = GetItemManager()->BackpackModule.Get();
+        const auto Gems = ULxEquipment::GetSupportedGems();
+        const auto Installed = Equipment->GetSocketGem();
+        const FGameplayTag Gem = bRemoveGem ? Installed : Gems.IsValidIndex(EntryIndex) ? Gems[EntryIndex] : FGameplayTag();
+        if (!Gem.IsValid()) Quote.Reason = bRemoveGem ? NSLOCTEXT("GemSocket", "Nothing", "尚未镶嵌宝石") : NSLOCTEXT("GemSocket", "Pick", "请选择宝石");
+        else if (bSocket && Installed.IsValid()) Quote.Reason = NSLOCTEXT("GemSocket", "Occupied", "请先卸除原有宝石");
+        else if (bSocket && !Equipment->CanSocketGem(Gem)) Quote.Reason = NSLOCTEXT("GemSocket", "Incompatible", "这件装备无法镶嵌所选宝石");
+        else if (bSocket && !Backpack->CheckHaveItemList({FLxItemQuote(Gem, 1)})) Quote.Reason = NSLOCTEXT("GemSocket", "NotOwned", "背包缺少这枚宝石");
+        else if (bRemoveGem && !Backpack->CanAddItemList({FLxItemQuote(Gem, 1)})) Quote.Reason = NSLOCTEXT("GemSocket", "NoRoom", "背包没有可用位置");
+        Quote.bAvailable = Quote.Reason.IsEmpty();
+        Quote.SuccessChance = 1.f;
+        return Quote;
+    }
     const int32 Count = Equipment->GetNormalEntries().Num();
     Quote = LxEquipmentCrafting::CalculateQuote(Operation, Equipment->GetEnhancement(), Count, Feature->GetCraftService());
     if (!Quote.bAvailable) return Quote;
@@ -204,38 +243,39 @@ FLxEquipmentCraftQuote ULxItemManufacturingComponent::BuildQuote(ELxEquipmentCra
     return Quote;
 }
 
-FLxEquipmentCraftQuote ULxItemManufacturingComponent::GetQuote(ELxEquipmentCraftOperation Operation) const
+FLxEquipmentCraftQuote ULxManagedManufacturingModule::GetQuote(ELxEquipmentCraftOperation Operation) const
 {
-    FLxEquipmentCraftQuote Quote = BuildQuote(Operation, GetSelectedEquipment(), ActiveService.Get(), GetSelectedNormalEntryIndex());
+    FLxEquipmentCraftQuote Quote = BuildQuote(Operation, GetSelectedEquipment(), ActiveService.Get(),
+        IsGemService() ? SelectedGemIndex : GetSelectedNormalEntryIndex());
     if (bRequestPending) { Quote.bAvailable = false; Quote.Reason = FText::FromString(TEXT("正在打造，请稍候")); }
     return Quote;
 }
 
-void ULxItemManufacturingComponent::RequestCraft(ELxEquipmentCraftOperation Operation)
+void ULxManagedManufacturingModule::RequestCraft(ELxEquipmentCraftOperation Operation)
 {
     if (bRequestPending || bExecuting) return;
     const FLxEquipmentCraftQuote Quote = GetQuote(Operation);
     if (!Quote.bAvailable)
     {
         FLxEquipmentCraftResult Result; Result.Operation = Operation; Result.Message = Quote.Reason;
-        ClientCraftResult_Implementation(Result); return;
+        ClientCraftResult(Result); return;
     }
     ULxFunctionPageInteractionComponent* Service = ActiveService.Get();
     bRequestPending = true;
-    ServerCraft(Operation, SelectedID, Service->GetInteractableComponent(), Service->GetRuntimeNodeIndex(), Service->GetInteractionTreeRevision(),
-        GetSelectedNormalEntryIndex(), GetSelectedEquipment()->CaptureEquipmentState());
+    GetItemManager()->ServerCraft(Operation, SelectedID, Service->GetInteractableComponent(), Service->GetRuntimeNodeIndex(), Service->GetInteractionTreeRevision(),
+        IsGemService() ? SelectedGemIndex : GetSelectedNormalEntryIndex(), GetSelectedEquipment()->CaptureEquipmentState());
     OnManufacturingChanged.Broadcast();
 }
 
-void ULxItemManufacturingComponent::ServerCraft_Implementation(ELxEquipmentCraftOperation Operation, FGuid ID,
+void ULxManagedManufacturingModule::ServerCraft(ELxEquipmentCraftOperation Operation, FGuid ID,
     ULxInteractableComponent* NPC, int32 NodeIndex, int32 Revision, int32 EntryIndex, const FLxEquipmentSaveRecord& ExpectedState)
 {
     ULxInteractionNode* Node = IsValid(NPC) && NPC->GetInteractionTreeRevision() == Revision ? NPC->FindInteractionNodeByRuntimeIndex(NodeIndex) : nullptr;
     auto* Feature = Node ? Cast<ULxFunctionPageInteractionComponent>(Node->GetInteractionFeature()) : nullptr;
-    ClientCraftResult(ExecuteCraft(Operation, ID, Feature, EntryIndex, ExpectedState));
+    GetItemManager()->ClientCraftResult(ExecuteCraft(Operation, ID, Feature, EntryIndex, ExpectedState));
 }
 
-FLxEquipmentCraftResult ULxItemManufacturingComponent::ExecuteCraft(ELxEquipmentCraftOperation Operation,
+FLxEquipmentCraftResult ULxManagedManufacturingModule::ExecuteCraft(ELxEquipmentCraftOperation Operation,
     const FGuid& ID, ULxFunctionPageInteractionComponent* Feature, int32 EntryIndex, const FLxEquipmentSaveRecord& ExpectedState)
 {
     FLxEquipmentCraftResult Result; Result.Operation = Operation;
@@ -247,12 +287,38 @@ FLxEquipmentCraftResult ULxItemManufacturingComponent::ExecuteCraft(ELxEquipment
     if (!Quote.bAvailable) { Result.Message = Quote.Reason; return Result; }
     TArray<FLxEquipmentEntry> Entries = Equipment->GetNormalEntries();
     const FLxEquipmentSaveRecord Before = Equipment->CaptureEquipmentState();
+    if (Operation == ELxEquipmentCraftOperation::SocketGem || Operation == ELxEquipmentCraftOperation::RemoveGem)
+    {
+        if (LxSafeItemOperations::IsSlotBusy(Slot) || !FLxEquipmentSaveRecord::StaticStruct()->CompareScriptStruct(&Before, &ExpectedState, 0))
+        {
+            Result.Message = NSLOCTEXT("GemSocket", "Stale", "装备已变化，请重新选择");
+            return Result;
+        }
+        const bool bInstall = Operation == ELxEquipmentCraftOperation::SocketGem;
+        const auto Gem = bInstall ? ULxEquipment::GetSupportedGems()[EntryIndex] : Before.SocketGem;
+        auto* Backpack = GetItemManager()->BackpackModule.Get();
+        if (!Equipment->SetSocketGem(bInstall ? Gem : FGameplayTag())) return Result;
+        const TArray<FLxItemQuote> Materials{FLxItemQuote(Gem, 1)};
+        if (!(bInstall ? Backpack->RemoveItemList(Materials) : Backpack->AddItemList(Materials)))
+        {
+            Equipment->SetSocketGem(Before.SocketGem);
+            Result.Message = NSLOCTEXT("GemSocket", "Failed", "背包未能完成结算，宝石状态已保留");
+            return Result;
+        }
+        Slot->NotifyItemDataChanged();
+        Backpack->SyncReplicatedBackpackSlots();
+        Result.bExecuted = Result.bSuccess = true;
+        Result.Message = bInstall ? NSLOCTEXT("GemSocket", "Installed", "宝石镶嵌成功")
+            : NSLOCTEXT("GemSocket", "Removed", "宝石已卸除并退回背包");
+        return Result;
+    }
     if ((Operation == ELxEquipmentCraftOperation::AdjustEntries || Operation == ELxEquipmentCraftOperation::RemoveEntry)
         && !FLxEquipmentSaveRecord::StaticStruct()->CompareScriptStruct(&Before, &ExpectedState, 0))
     {
         Result.Message = FText::FromString(TEXT("装备词条已变化，请重新选择后操作"));
         return Result;
     }
+    Result.PreviousRarity = Equipment->ItemRarity();
     float Enhancement = Equipment->GetEnhancement();
     Result.bSuccess = Random.FRand() < Quote.SuccessChance;
     switch (Operation)
@@ -267,6 +333,7 @@ FLxEquipmentCraftResult ULxItemManufacturingComponent::ExecuteCraft(ELxEquipment
             FLxEquipmentEntry& Entry = Entries[EntryIndex];
             const float Next = LxEquipmentCrafting::RollProportion(Entry.Proportion, Random);
             Result.ChangedEntries += !FMath::IsNearlyEqual(Next, Entry.Proportion);
+            Result.bEntryImproved = Next > Entry.Proportion;
             Entry.Proportion = Next;
         }
         break;
@@ -291,13 +358,15 @@ FLxEquipmentCraftResult ULxItemManufacturingComponent::ExecuteCraft(ELxEquipment
     }
     // 先验证并准备实例状态；资金检查失败时恢复，只有完整结算才广播变化。
     if (!Equipment->ApplyCraftingState(Enhancement, Entries)) { Result.Message = FText::FromString(TEXT("装备词条配置无效，未扣除金币")); return Result; }
-    auto* Backpack = CastChecked<ALxPlayerCharacter>(GetOwner())->GetCharacterBackpackComponent();
+    auto* Backpack = GetItemManager()->BackpackModule.Get();
     if (Quote.GoldCost > 0 && !Backpack->RemoveItemList({ FLxItemQuote(LxTag_Item_Material_Currency_Gold, Quote.GoldCost) }))
     {
         Equipment->RestoreEquipmentState(Before, ID);
         Result.Message = FText::FromString(TEXT("金币不足，未执行打造")); return Result;
     }
     Result.bExecuted = true;
+    Result.NewRarity = Equipment->ItemRarity();
+    Result.EquipmentName = Equipment->ItemDisplayName();
     Result.GoldSpent = Quote.GoldCost;
     Result.Message = FText::FromString(Result.bSuccess ? TEXT("打造成功") : TEXT("本次打造未成功，金币已消耗"));
     if (Operation == ELxEquipmentCraftOperation::AdjustEntries) Result.Message = FText::FromString(TEXT("选中普通词条已随机调整，数值可能提高或降低"));
@@ -309,7 +378,7 @@ FLxEquipmentCraftResult ULxItemManufacturingComponent::ExecuteCraft(ELxEquipment
     return Result;
 }
 
-void ULxItemManufacturingComponent::ClientCraftResult_Implementation(const FLxEquipmentCraftResult& Result)
+void ULxManagedManufacturingModule::ClientCraftResult(const FLxEquipmentCraftResult& Result)
 {
     bRequestPending = false;
     if (Result.bExecuted && Result.Operation == ELxEquipmentCraftOperation::RemoveEntry) SelectedNormalEntryIndex = INDEX_NONE;
@@ -320,7 +389,7 @@ void ULxItemManufacturingComponent::ClientCraftResult_Implementation(const FLxEq
     OnEquipmentCrafted.Broadcast(Result);
 }
 
-void ULxItemManufacturingComponent::HandleInventoryChanged()
+void ULxManagedManufacturingModule::HandleInventoryChanged()
 {
     OnManufacturingChanged.Broadcast();
 }

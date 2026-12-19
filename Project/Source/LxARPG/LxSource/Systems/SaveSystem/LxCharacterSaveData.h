@@ -97,6 +97,10 @@ struct LXARPG_API FLxCharacterSaveRecord
 	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category="存档|玩家", DisplayName="背包容量")
 	int32 BackpackSlotCount = 0;
 
+	/** 一次性的次元行囊保留独立标记，兼容其他途径扩大过背包的旧档。 */
+	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category="存档|玩家", DisplayName="已装配次元行囊")
+	bool bHasDimensionalSatchel = false;
+
 	/** 背包中的槽位布局与物品实例属性。 */
 	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category="存档|玩家", DisplayName="背包记录")
 	TArray<FLxItemSlotSaveRecord> BackpackSlots;
@@ -125,6 +129,10 @@ struct LXARPG_API FLxCharacterSaveRecord
     /** 已接取、可提交和已完成任务的状态。 */
 	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category="存档|玩家", DisplayName="任务记录")
 	TArray<FLxQuestRuntimeRecord> QuestRecords;
+
+	/** 已用于兑换的各阵营声望，获得量与称号由任务记录恢复。 */
+	UPROPERTY(SaveGame)
+	TArray<int32> ReputationSpent;
 
 	/** 已学习职业的等级、经验和升级权限。 */
 	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category="存档|玩家", DisplayName="职业记录")

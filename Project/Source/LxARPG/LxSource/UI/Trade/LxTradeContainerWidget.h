@@ -20,6 +20,17 @@ class LXARPG_API ULxTradeContainerWidget : public ULxUIBaseObject, public ILxIte
 {
 	GENERATED_BODY()
 
+private:
+	/** 显示缓存商品、选中项和金币余额。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+	/** 在可见窗口中重建商品列表。 */
+	void RenderTradeItemList();
+	/** 商品快照已变化。 */
+	bool bTradeListPending = false;
+	/** 背包事件到达时的金币余额。 */
+	int64 LatestGold = 0;
+
+
 public:
 	/** 返回当前商城节点地址，商品购买与背包出售共用此交互上下文。 */
 	virtual bool GetQuickItemContainer_Implementation(FLxItemContainerAddress& OutContainer) const override;
@@ -38,11 +49,13 @@ public:
 	UPROPERTY(Transient, BlueprintReadOnly, Category="交易UI|物品操作", meta=(DisplayName="最近物品操作结果"))
 	FLxItemOperationResult LastItemOperationResult;
 	virtual void NativeConstruct() override;
+	/** 视口缩放或拖动交易窗口时，为背包保留右侧空间。 */
+	virtual void NativeTick(const FGeometry& Geometry, float DeltaSeconds) override;
 	virtual void NativeDestruct() override;
 	/** 将统一窗口标题栏的关闭操作转为结束交易交互。 */
 	virtual void CloseUIDisplay() override;
 	/** 同步真实角色数据并订阅金币变化，不在交易窗口展示背包列表。 */
-	virtual void UpdateUIComponents(ULxCharacterDataTransferComponent* DataTransfer) override;
+	virtual void UpdateUIComponents(ULxCharacterDataTransactionComponent* Transaction) override;
 	/** 在窗口任意空白处接收背包物品，出售仍交给现有交易模块。 */
 	virtual bool NativeOnDrop(const FGeometry& Geometry, const FDragDropEvent& Event, UDragDropOperation* Operation) override;
 
@@ -153,7 +166,7 @@ private:
 	TObjectPtr<ULxItemSlotData> SelectedTradeSlot = nullptr;
 	/** 订阅的角色数据对象，关闭时完整解除委托。 */
 	UPROPERTY(Transient)
-	TObjectPtr<ULxCharacterDataTransferComponent> BoundTradeData = nullptr;
+	TObjectPtr<ULxCharacterDataTransactionComponent> BoundTradeData = nullptr;
 	/** 避免程序同步列表选中状态时递归触发回调。 */
 	bool bSynchronizingTradeSelection = false;
 	/** 通过公开接口设置的商人名称，避免数据刷新覆盖剧情介绍。 */

@@ -41,41 +41,12 @@ void ULxWorldSavePanelWidget::SetMenuOwner(ULxMainMenuWidget* InMenu)
 
 void ULxWorldSavePanelWidget::RefreshSaves()
 {
-	if (!SaveList) return;
-	const TArray<FLxSaveProfile> Profiles = Menu.IsValid() ? Menu->GetWorlds() : TArray<FLxSaveProfile>();
-	const FGuid SelectedID = Menu.IsValid() ? Menu->GetSelectedWorldID() : FGuid();
-	bool bRebuild = SaveList->GetChildrenCount() != Profiles.Num();
-	for (int32 Index = 0; !bRebuild && Index < Profiles.Num(); ++Index)
-	{
-		auto* Entry = Cast<ULxWorldSaveEntryWidget>(SaveList->GetChildAt(Index));
-		bRebuild = !Entry || Entry->GetWorldID() != Profiles[Index].ID;
-	}
-	if (bRebuild)
-	{
-		SaveList->ClearChildren();
-		if (EntryWidgetClass) for (int32 Index = 0; Index < Profiles.Num(); ++Index)
-		{
-			auto* Entry = NewObject<ULxWorldSaveEntryWidget>(this, EntryWidgetClass, NAME_None, RF_Transient);
-			Entry->Initialize(); Entry->SetSaveProfile(Menu.Get(), Profiles[Index], Profiles[Index].ID == SelectedID);
-			auto* EntrySlot = SaveList->AddChildToVerticalBox(Entry);
-			EntrySlot->SetHorizontalAlignment(HAlign_Fill); EntrySlot->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
-		}
-	}
-	for (int32 Index = 0; Index < SaveList->GetChildrenCount() && Profiles.IsValidIndex(Index); ++Index)
-		if (auto* Entry = Cast<ULxWorldSaveEntryWidget>(SaveList->GetChildAt(Index))) Entry->SetSaveProfile(Menu.Get(), Profiles[Index], Profiles[Index].ID == SelectedID);
-	const FLxSaveProfile* Selected = Profiles.FindByPredicate([&SelectedID](const FLxSaveProfile& Profile) { return Profile.ID == SelectedID; });
-	if (SelectionText) SelectionText->SetText(FText::FromString(Selected ? TEXT("已选择：") + Selected->Name : TEXT("尚未选择存档")));
-	if (CountText) CountText->SetText(FText::FromString(FString::Printf(TEXT("共 %d 个存档"), Profiles.Num())));
-	if (EmptyStateText) EmptyStateText->SetVisibility(Profiles.IsEmpty() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	if (StatusText) StatusText->SetText(Menu.IsValid() ? Menu->GetStatusText() : FText::GetEmpty());
-	const bool bCanInteract = Menu.IsValid() && Menu->CanInteract();
-	if (CreateButton) CreateButton->SetIsEnabled(bCanInteract);
-	if (DeleteButton) DeleteButton->SetIsEnabled(bCanInteract && Selected);
-	if (StartButton) StartButton->SetIsEnabled(bCanInteract && Selected && Menu->CanEnterGame());
-	if (CancelButton) CancelButton->SetIsEnabled(bCanInteract);
-	if (CloseButton) CloseButton->SetIsEnabled(bCanInteract);
-	for (UWidget* Entry : SaveList->GetAllChildren()) Entry->SetIsEnabled(bCanInteract);
-	ReceiveSavesChanged();
+	ProfilesSnapshot = Menu.IsValid() ? Menu->GetWorlds() : TArray<FLxSaveProfile>();
+	SelectedSaveID = Menu.IsValid() ? Menu->GetSelectedWorldID() : FGuid();
+	SaveStatusSnapshot = Menu.IsValid() ? Menu->GetStatusText() : FText::GetEmpty();
+	bSaveSelectionEnabled = Menu.IsValid() && Menu->CanInteract();
+	bStartFromSaveEnabled = bSaveSelectionEnabled && Menu->CanEnterGame();
+	RequestUIRefresh();
 }
 
 void ULxWorldSavePanelWidget::FocusSavePanel()
@@ -161,4 +132,44 @@ FReply ULxWorldSavePanelWidget::NativeOnKeyDown(const FGeometry& Geometry, const
 		return FReply::Handled();
 	}
 	return Super::NativeOnKeyDown(Geometry, Event);
+}
+
+void ULxWorldSavePanelWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	if (!SaveList) return;
+	const TArray<FLxSaveProfile>& Profiles = ProfilesSnapshot;
+	const FGuid SelectedID = SelectedSaveID;
+	bool bRebuild = SaveList->GetChildrenCount() != Profiles.Num();
+	for (int32 Index = 0; !bRebuild && Index < Profiles.Num(); ++Index)
+	{
+		auto* Entry = Cast<ULxWorldSaveEntryWidget>(SaveList->GetChildAt(Index));
+		bRebuild = !Entry || Entry->GetWorldID() != Profiles[Index].ID;
+	}
+	if (bRebuild)
+	{
+		SaveList->ClearChildren();
+		if (EntryWidgetClass) for (int32 Index = 0; Index < Profiles.Num(); ++Index)
+		{
+			auto* Entry = NewObject<ULxWorldSaveEntryWidget>(this, EntryWidgetClass, NAME_None, RF_Transient);
+			Entry->Initialize(); Entry->SetSaveProfile(Menu.Get(), Profiles[Index], Profiles[Index].ID == SelectedID);
+			auto* EntrySlot = SaveList->AddChildToVerticalBox(Entry);
+			EntrySlot->SetHorizontalAlignment(HAlign_Fill); EntrySlot->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
+		}
+	}
+	for (int32 Index = 0; Index < SaveList->GetChildrenCount() && Profiles.IsValidIndex(Index); ++Index)
+		if (auto* Entry = Cast<ULxWorldSaveEntryWidget>(SaveList->GetChildAt(Index))) Entry->SetSaveProfile(Menu.Get(), Profiles[Index], Profiles[Index].ID == SelectedID);
+	const FLxSaveProfile* Selected = Profiles.FindByPredicate([&SelectedID](const FLxSaveProfile& Profile) { return Profile.ID == SelectedID; });
+	if (SelectionText) SelectionText->SetText(FText::FromString(Selected ? TEXT("已选择：") + Selected->Name : TEXT("尚未选择存档")));
+	if (CountText) CountText->SetText(FText::FromString(FString::Printf(TEXT("共 %d 个存档"), Profiles.Num())));
+	if (EmptyStateText) EmptyStateText->SetVisibility(Profiles.IsEmpty() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (StatusText) StatusText->SetText(SaveStatusSnapshot);
+	const bool bCanInteract = bSaveSelectionEnabled;
+	if (CreateButton) CreateButton->SetIsEnabled(bCanInteract);
+	if (DeleteButton) DeleteButton->SetIsEnabled(bCanInteract && Selected);
+	if (StartButton) StartButton->SetIsEnabled(bStartFromSaveEnabled && Selected);
+	if (CancelButton) CancelButton->SetIsEnabled(bCanInteract);
+	if (CloseButton) CloseButton->SetIsEnabled(bCanInteract);
+	for (UWidget* Entry : SaveList->GetAllChildren()) Entry->SetIsEnabled(bCanInteract);
+	ReceiveSavesChanged();
 }

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "LxARPG/LxSource/Core/Database/LxUIBaseObject.h"
 #include "Types/SlateEnums.h"
+#include "LxARPG/LxSource/Systems/SaveSystem/LxSaveProfiles.h"
 #include "LxCharacterPanelWidget.generated.h"
 
 class ULxMainMenuWidget;
@@ -13,6 +14,16 @@ UCLASS(Blueprintable, BlueprintType, DisplayName="角色窗口逻辑")
 class LXARPG_API ULxCharacterPanelWidget : public ULxUIBaseObject
 {
 	GENERATED_BODY()
+
+private:
+	/** 在角色管理窗口显示缓存角色档案和选中状态。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+	/** 角色目录变化时保存的最新档案。 */
+	UPROPERTY(Transient)
+	TArray<FLxSaveProfile> CharacterProfilesSnapshot;
+	/** 角色目录当前生效的选择。 */
+	FGuid SelectedCharacterSnapshot;
+
 public:
 	/** 统一标题栏关闭时执行原有取消流程，保留待选角色和创建窗口的返回来源。 */
 	virtual void CloseUIDisplay() override;

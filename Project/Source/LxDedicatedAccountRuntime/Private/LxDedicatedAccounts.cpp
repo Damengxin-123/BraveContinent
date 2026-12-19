@@ -1,4 +1,7 @@
 #include "LxARPG/LxSource/Systems/DedicatedAccounts/LxDedicatedAccounts.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/LxDedicatedSmokeSetup.h"
+#endif
 #include "Features/IModularFeatures.h"
 #include "Modules/ModuleManager.h"
 
@@ -348,15 +351,7 @@ namespace
 				return bCreated;
 			}
 #if WITH_DEV_AUTOMATION_TESTS
-			FString SmokeDir;
-			if (FParse::Param(FCommandLine::Get(), TEXT("LxSeedAccountSmoke"))
-				&& FParse::Value(FCommandLine::Get(), TEXT("LxDedicatedSmokeDir="), SmokeDir)
-				&& FPaths::GetCleanFilename(SmokeDir).StartsWith(TEXT("DedicatedSmoke_"))
-				&& FPaths::IsSamePath(Path, SmokeDir / TEXT("accounts.db")))
-			{
-				const FString Password = FPlatformMisc::GetEnvironmentVariable(TEXT("LX_DEDICATED_SMOKE_PASSWORD"));
-				if (!Store.Create(TEXT("dedicated-smoke-a"), Password) || !Store.Create(TEXT("dedicated-smoke-b"), Password)) return false;
-			}
+			if (!LxDedicatedSmokeSetup::Prepare(Store, Path)) return false;
 #endif
 			auto& Http = FHttpServerModule::Get();
 			Http.SetListenerBindAddress(Port, TEXT("127.0.0.1"));

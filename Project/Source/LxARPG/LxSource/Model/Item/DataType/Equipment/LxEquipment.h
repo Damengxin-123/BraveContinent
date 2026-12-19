@@ -162,6 +162,17 @@ public:
 
     /** 提取最小装备状态，不包含静态基础词条。 */
     FLxEquipmentSaveRecord CaptureEquipmentState() const;
+    /** 查询当前单个镶嵌槽。 */
+    UFUNCTION(BlueprintPure, Category="装备|镶嵌", DisplayName="获取镶嵌宝石")
+    FGameplayTag GetSocketGem() const { return SocketGem; }
+    /** 检查宝石是否适用此装备，空标签用于卸除。 */
+    bool CanSocketGem(FGameplayTag Gem) const;
+    /** 返回工坊支持的稳定宝石顺序。 */
+    static TArray<FGameplayTag> GetSupportedGems();
+    /** 返回物品提示及工坊共用的宝石名称。 */
+    static FText GetSocketGemName(FGameplayTag Gem);
+    /** 仅由工坊结算及读档修改镶嵌槽。 */
+    bool SetSocketGem(FGameplayTag Gem);
     /** 验证并恢复装备状态；失败不会修改当前装备。 */
     bool RestoreEquipmentState(const FLxEquipmentSaveRecord& State, const FGuid& InInstanceID);
     /** 迁移旧物品存档，只接受普通词条，基础词条始终读取静态配置。 */
@@ -184,6 +195,8 @@ private:
     /** 每件装备的稳定身份，跨容器移动时不变 */
     UPROPERTY(Transient, VisibleInstanceOnly, Category="装备打造|运行时", DisplayName="每件装备的稳定身份，跨容器移动时不变")
     FGuid InstanceID;
+    /** 镶嵌效果随装备实例保存和传输。 */
+    FGameplayTag SocketGem;
     /** @brief 当前装备的静态信息及未经缩放的词条。 */
 	FLxEquipmentInformation m_fEquipmentInformation;
 };

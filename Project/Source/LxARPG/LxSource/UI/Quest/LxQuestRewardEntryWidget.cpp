@@ -90,9 +90,14 @@ void ULxQuestRewardEntryWidget::RefreshRewardPresentation()
 		else
 			Grid->ClearStaticItemPreview();
 	}
-	// 兼容旧蓝图控件引用，但奖励格子外不再直接显示名称、数量或第二套品质样式。
-	for (const TCHAR* LegacyName : {TEXT("奖励名称"), TEXT("奖励数量"), TEXT("奖励图标"), TEXT("奖励缺失图标"), TEXT("奖励品质线")})
+	// 经验配置没有物品标签，复用相同底格，叠加经验徽记和统一的数量角标。
+	if (auto* Badge = GetWidgetFromName(TEXT("经验徽记")))
+		Badge->SetVisibility(Data && !Data->ItemIDTag.IsValid() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (auto* Count = Cast<UTextBlock>(GetWidgetFromName(TEXT("奖励角标"))))
+		Count->SetText(Data ? FText::Format(INVTEXT("×{0}"), Data->ItemCount) : FText());
+	if (auto* Label = Cast<UTextBlock>(GetWidgetFromName(TEXT("奖励显示名称"))))
 	{
-		if (auto* Widget = GetWidgetFromName(LegacyName)) Widget->SetVisibility(ESlateVisibility::Collapsed);
+		Label->SetText(Data ? Data->ItemDisplayName : FText());
+		Label->SetToolTipText(Data ? Data->ItemDisplayName : FText());
 	}
 }

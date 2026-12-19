@@ -7,7 +7,7 @@
 
 class ULxItemSlotData;
 
-/** 玩家存档适配组件，持有角色快捷栏引用并转换玩家持久化数据。 */
+/** 玩家存档适配组件，按角色身份分发存档数据。 */
 UCLASS(ClassGroup=("存档"), meta=(BlueprintSpawnableComponent), BlueprintType, DisplayName="玩家存档组件")
 class LXARPG_API ULxCharacterSaveComponent : public ULxSaveComponentBase
 {
@@ -32,7 +32,7 @@ public:
 	virtual FGameplayTag GetSaveID() const override;
 
     /** 本地快捷栏属于玩家界面偏好，联机回传时单独采集其当前绑定。 */
-    void CaptureLANShortcuts(TArray<FLxShortcutSaveRecord>& Records) const { CaptureShortcutSaveData(Records); }
+    void CaptureLANShortcuts(TArray<FLxShortcutSaveRecord>& Records) const;
     /** 等待来源物品同步后恢复快捷栏，不创建物品或授予技能。 */
     bool RestoreLANShortcuts(const TArray<FLxShortcutSaveRecord>& Records);
 	/** 将背包、装备、任务和职业属性汇总到管理模块持有的存档对象。 */
@@ -50,13 +50,4 @@ private:
 	FGuid CharacterIndex;
 	/** 主机仅采集自己的个人档案，客户端角色不会覆盖同标签的主机背包。 */
 	bool bSaveLocalProfile = true;
-	/** 根据物品实例当前所在容器导出快捷格索引，不保存运行时对象。 */
-	void CaptureShortcutSaveData(TArray<FLxShortcutSaveRecord>& OutRecords) const;
-	/** 在替换背包前校验快捷栏记录结构，防止坏档部分恢复。 */
-	static bool ValidateShortcutSaveData(const TArray<FLxShortcutSaveRecord>& Records);
-	/** 内容模块恢复后重新绑定现有实例，缺失物品安全清空。 */
-	void RestoreShortcutSaveData(const TArray<FLxShortcutSaveRecord>& Records);
-	/** 快捷槽由角色持有，界面只负责展示和使用同一份引用。 */
-	UPROPERTY(Transient, VisibleAnywhere, Category="角色|快捷栏", DisplayName="玩家快捷栏槽位")
-	TArray<TObjectPtr<ULxItemSlotData>> ShortcutSlots;
 };

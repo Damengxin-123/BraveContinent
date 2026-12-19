@@ -76,6 +76,11 @@ ULxCharacterBaseAttributeSet::ULxCharacterBaseAttributeSet()
 	RegisterScalarAttribute(LxTag_Attribute_Combat_Armor, Armor, ELxCharacterAttributeBusinessCategory::Combat);
 	RegisterRangeAttribute(LxTag_Attribute_Combat_AttackPower, AttackPower, ELxCharacterAttributeBusinessCategory::Combat);
 	RegisterScalarAttribute(LxTag_Attribute_Combat_AttackSpeed, AttackSpeed, ELxCharacterAttributeBusinessCategory::Combat);
+	RegisterScalarAttribute(LxTag_Attribute_Combat_CastSpeed, CastSpeed, ELxCharacterAttributeBusinessCategory::Combat);
+	AttackSpeed.Value = 1.00f;
+	AttackSpeed.ScalarRule.bRoundValue = false;
+	CastSpeed.Value = 1.00f;
+	CastSpeed.ScalarRule.bRoundValue = false;
 	RegisterScalarAttribute(LxTag_Attribute_Action_BaseMovementSpeed, BaseMovementSpeed, ELxCharacterAttributeBusinessCategory::Action);
 	RegisterScalarAttribute(LxTag_Attribute_Element_FireAffinity, FireAffinity, ELxCharacterAttributeBusinessCategory::Element);
 	RegisterScalarAttribute(LxTag_Attribute_Element_WaterAffinity, WaterAffinity, ELxCharacterAttributeBusinessCategory::Element);
@@ -112,6 +117,7 @@ void ULxCharacterBaseAttributeSet::ApplyBaseAttributeConfig(const FLxCharacterBa
 		InAttributeConfig.BlockDamageReduction,
 		InAttributeConfig.Armor,
 		InAttributeConfig.AttackSpeed,
+		InAttributeConfig.CastSpeed,
 		InAttributeConfig.MovementSpeedBonus,
 		InAttributeConfig.CarryWeight,
 		InAttributeConfig.BaseMovementSpeed,

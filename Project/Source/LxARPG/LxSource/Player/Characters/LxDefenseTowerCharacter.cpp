@@ -1,4 +1,5 @@
 #include "LxDefenseTowerCharacter.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -7,8 +8,6 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
-#include "LxSource/Model/Attribute/Logic/LxCharacterFactionAttributeObject.h"
 #include "LxSource/Model/CharacterPoint/Logic/LxCharacterAnchorPointComponent.h"
 #include "LxSource/Model/Skill/Logic/SkillUnit/LxDefenseTowerBeamSkill.h"
 #include "UObject/ConstructorHelpers.h"
@@ -55,7 +54,7 @@ void ALxDefenseTowerCharacter::InitialCharacterInformation()
 	FLxCharacterFactionData PlayerFaction;
 	PlayerFaction.FriendlyTags.AddTag(FGameplayTag::RequestGameplayTag(TEXT("阵营.种类.市民")));
 	PlayerFaction.HostileTags.AddTag(FGameplayTag::RequestGameplayTag(TEXT("阵营.种类.怪物")));
-	GetCharacterAttributeComponent()->GetFactionAttributeObject()->SetCharacterFactionData(PlayerFaction);
+	FindComponentByClass<ULxCharacterDataTransactionComponent>()->SetCharacterFactionData(PlayerFaction);
 }
 
 void ALxDefenseTowerCharacter::BeginPlay()
@@ -69,8 +68,8 @@ void ALxDefenseTowerCharacter::BeginPlay()
 
 bool ALxDefenseTowerCharacter::CanTrack(const ALxBaseCharacter* Target, double RangeSquared, const FVector& Origin) const
 {
-	if (!IsValid(Target) || !Target->GetCharacterAttributeComponent()->IsCharacterAlive()
-		|| GetCharacterAttributeComponent()->GetCharacterFactionRelation(Target) != ELxCharacterFactionRelation::Hostile
+	if (!IsValid(Target) || !Target->FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive()
+		|| FindComponentByClass<ULxCharacterDataTransactionComponent>()->GetCharacterFactionRelation(Target) != ELxCharacterFactionRelation::Hostile
 		|| FVector::DistSquared(GetActorLocation(), Target->GetActorLocation()) > RangeSquared)
 	{
 		return false;
@@ -85,7 +84,7 @@ bool ALxDefenseTowerCharacter::CanTrack(const ALxBaseCharacter* Target, double R
 
 void ALxDefenseTowerCharacter::UpdateTargets()
 {
-	if (!HasActorBegunPlay() || !HasAuthority() || !BeamSkillClass || !GetCharacterAttributeComponent()->IsCharacterAlive()) return;
+	if (!HasActorBegunPlay() || !HasAuthority() || !BeamSkillClass || !FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive()) return;
 
 	const double Range = AttackRangeMeters * CentimetersPerMeter;
 	const double RangeSquared = FMath::Square(Range);

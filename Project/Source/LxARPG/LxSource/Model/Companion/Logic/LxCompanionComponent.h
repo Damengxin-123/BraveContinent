@@ -52,6 +52,9 @@ public:
 	UFUNCTION(BlueprintPure, Category="伙伴|队伍", DisplayName="获取伙伴列表")
 	TArray<FLxCompanionMember> GetMembers() const { return Members; }
 
+	/** 按守护成员的队伍顺序计算环绕队长的防守位置。 */
+	FVector GetGuardPosition(const ALxAICharacter* Character, float DistanceMeters) const;
+
 	/** 查询单体指挥技能的当前接收者。 */
 	UFUNCTION(BlueprintPure, Category="伙伴|召唤", DisplayName="获取选中召唤物")
 	ALxAICharacter* GetSelectedSummon() const;
@@ -191,7 +194,7 @@ private:
 	bool bLocked = false;
 	/** 上车前角色是否开启碰撞。 */
 	bool bHadCollision = true;
-	/** 上车前角色运动组件是否更新。 */
+	/** 上车前引擎角色移动组件的更新开关。 */
 	bool bMovementTick = true;
 	/** 蓝图可能开启控制器带动角色旋转，驾驶期间临时关闭三条轴。 */
 	bool bControllerPitch = false;

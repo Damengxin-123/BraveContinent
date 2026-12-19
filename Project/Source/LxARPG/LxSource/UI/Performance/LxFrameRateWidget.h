@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxFrameRateWidget.generated.h"
 
 /** 单个真实时间采样点，仅存在于当前界面实例中。 */
@@ -15,7 +15,7 @@ struct FLxFrameRateSample
 
 /** 最近三十秒的帧率监测；蓝图子类负责背景、文字和曲线区域布局。 */
 UCLASS(BlueprintType, Blueprintable, meta=(DisplayName="帧率监测界面"), HideCategories=(Input, Navigation))
-class LXARPG_API ULxFrameRateWidget : public UUserWidget
+class LXARPG_API ULxFrameRateWidget : public ULxScreenWidget
 {
     GENERATED_BODY()
 

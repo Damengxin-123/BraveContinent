@@ -14,6 +14,9 @@ class LXARPG_API ULxQuestStaticDataModule : public UObject
 	GENERATED_BODY()
 
 public:
+	/** 判断系列是否已从当前世界的正式索引移除，独立读档和初始化阶段不屏蔽数据。 */
+	static bool IsSeriesDetached(const UWorld* World, const FGameplayTag& QuestSeriesId);
+
 	/** 从任务系列索引表构建标签到软资产引用的运行时映射。 */
 	void Initialize(const UDataTable* InQuestSeriesIndexTable);
 

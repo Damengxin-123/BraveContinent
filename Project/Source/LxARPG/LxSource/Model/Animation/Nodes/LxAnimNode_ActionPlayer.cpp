@@ -4,26 +4,16 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/AnimSequence.h"
-#include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterEquipmentComponent.h"
-#include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
-#include "LxARPG/LxSource/Model/Item/DataType/Equipment/LxEquipment.h"
 #include "LxActionNotifyScope.h"
-#include "LxSource/Model/BehaviorControl/LxCharacterBehaviorControlComponent.h"
-#include "LxSource/Model/Item/EquipmentVisual/LxEquipmentVisualComponent.h"
-#include "LxARPG/LxSource/Model/Animation/DataType/LxMotionSet.h"
-#include "LxARPG/LxSource/Model/Animation/Logic/LxCharacterAnimationProcessComponent.h"
 #include "LxARPG/LxSource/Player/AnimInstance/LxAnimInstanceBase.h"
 
 FLxActionPoseState FLxAnimNode_ActionPlayer::GetActionState() const
 {
-	FLxActionPoseState State;
+	auto State = PoseState;
 	State.bActive = bMatched;
-	State.bUseBoneBlend = bUseBoneBlend && !bBodyAction;
-	State.Priority = SkillId.IsValid() ? 1 : 0;
+	State.Priority = SkillId.IsValid() ? 2 : (bUseMotionSetActions ? 0 : 1);
 	State.Key = HashCombine(HashCombine(PointerHash(this), GetTypeHash(RequestId)), GetTypeHash(State.bUseBoneBlend));
-	// 方向步态和装备待机切换时也使用已有动作栈过渡。
-	State.Key = HashCombine(State.Key, PointerHash(SelectedSequence.Get()));
+	State.Key = HashCombine(HashCombine(State.Key, PointerHash(SelectedAsset.Get())), GetTypeHash(State.BranchBone));
 	return State;
 }
 
@@ -41,7 +31,8 @@ void FLxAnimNode_ActionPlayer::Initialize_AnyThread(const FAnimationInitializeCo
 	MontageRequestId = INDEX_NONE;
 	OwnedMontageInstanceId = INDEX_NONE;
 	LastRequestId = INDEX_NONE;
-    SelectedSequence = Cast<UAnimSequenceBase>(Animation);
+	SelectedAsset = Animation;
+	SelectedSequence = Cast<UAnimSequenceBase>(Animation);
     bSequenceChanged = false;
 	if (const UAnimMontage* Montage = Cast<UAnimMontage>(Animation))
 	{
@@ -62,96 +53,99 @@ void FLxAnimNode_ActionPlayer::Initialize_AnyThread(const FAnimationInitializeCo
 
 void FLxAnimNode_ActionPlayer::CacheBones_AnyThread(const FAnimationCacheBonesContext& Context)
 {
-	if (Cast<UAnimMontage>(Animation)) MontageSlot.CacheBones_AnyThread(Context);
-	else if (Cast<UBlendSpace>(Animation)) BlendPlayer.CacheBones_AnyThread(Context);
+	if (Cast<UAnimMontage>(SelectedAsset)) MontageSlot.CacheBones_AnyThread(Context);
+	else if (Cast<UBlendSpace>(SelectedAsset)) BlendPlayer.CacheBones_AnyThread(Context);
 	else SequencePlayer.CacheBones_AnyThread(Context);
+}
+
+void FLxAnimNode_ActionPlayer::StopOwnedMontage(UAnimInstance* Instance)
+{
+	if (auto* Old = Instance->GetMontageInstanceForID(OwnedMontageInstanceId); Old && Old->Montage && Old->IsActive())
+	{
+		if (Old == Instance->GetActiveInstanceForMontage(Old->Montage))
+			Instance->Montage_Stop(0.00f, Old->Montage);
+	}
+	OwnedMontageInstanceId = MontageRequestId = INDEX_NONE;
 }
 
 void FLxAnimNode_ActionPlayer::PreUpdate(const UAnimInstance* InAnimInstance)
 {
-	const ULxAnimInstanceBase* Instance = Cast<ULxAnimInstanceBase>(InAnimInstance);
-    if (bAttackChannel && TwoHandedAnimation && Animation && !Animation->IsA<UAnimMontage>() && Animation->IsA<UAnimSequenceBase>())
-    {
-        const auto* Character = Cast<ALxBaseCharacter>(InAnimInstance->GetOwningActor());
-        auto* Equipment = Character ? Character->GetCharacterEquipmentComponent() : nullptr;
-        const auto* Weapon = Equipment && Equipment->GetEquipmentSlots().IsValidIndex(0)
-            ? Cast<ULxEquipment>(Equipment->GetEquipmentSlots()[0]->GetItem()) : nullptr;
-        UAnimSequenceBase* Desired = Weapon && Weapon->IsTwoHandedWeapon() ? TwoHandedAnimation.Get() : Cast<UAnimSequenceBase>(Animation);
-        if (Desired != SelectedSequence) { SelectedSequence = Desired; bSequenceChanged = true; }
-    }
-	bMatched = Instance && Animation && Instance->MatchesMotion(bAttackChannel, MotionType, SkillId);
-	bBodyAction = false;
-	float DirectionalRate = 0.0f;
-	if (Instance && (bUseMotionSetActions || (!bAttackChannel && bMatched)) && Animation && Animation->IsA<UAnimSequence>())
+	const auto* Instance = Cast<ULxAnimInstanceBase>(InAnimInstance);
+	bMatched = false;
+	if (!Instance) return;
+	const auto& Plan = bAttackChannel ? Instance->ActionPlayback : Instance->BasePlayback;
+	const auto& Signal = bAttackChannel ? Instance->CurrentActionAnimationSignal : Instance->CurrentBaseAnimationSignal;
+	const bool bPlan = Plan.Signal.AnimationType == Signal.AnimationType && Plan.Signal.CastId == Signal.CastId &&
+		Plan.Signal.SkillId == Signal.SkillId && (Plan.StateId.IsValid() || Plan.Asset || Plan.bBlocked);
+	const bool bFromSet = bPlan && Plan.Asset && !Plan.bFromGraph;
+	// 专用节点优先；通用节点也能接收动作集中新增、图中没有单独引脚的动作。
+	const bool bAccept = bNativeReceiver || (bUseMotionSetActions && bAttackChannel && bFromSet) ||
+		Instance->MatchesMotion(bAttackChannel, MotionType, SkillId);
+	UAnimationAsset* Desired = bPlan && Plan.Asset ? Plan.Asset.Get() : Animation.Get();
+	bMatched = Signal.AnimationType != ELxCharacterMotionType::None && bAccept && Desired && !(bPlan && Plan.bBlocked)
+		&& Desired->GetSkeleton() == InAnimInstance->CurrentSkeleton;
+	auto* MutableInstance = const_cast<UAnimInstance*>(InAnimInstance);
+	if (bMatched)
 	{
-		const auto* Character = Cast<ALxBaseCharacter>(InAnimInstance->GetOwningActor());
-		const auto* Process = Character ? Character->GetCharacterAnimationProcessComponent() : nullptr;
-		const auto* Set = Process ? Process->GetActiveMotionSet() : nullptr;
-		UAnimSequence* Clip = Cast<UAnimSequence>(Animation);
-		if (Set && bAttackChannel)
+		const bool bNew = SelectedAsset != Desired;
+		const bool bNotify = bReceiveAnimationNotifies && (!bPlan || Plan.Style.bReceiveNotifies);
+		if (bNew || bAllowNotifies != bNotify)
 		{
-			if (const auto Body = Set->BodyActions.FindRef(Instance->CurrentActionAnimationSignal.AnimationType);
-				Body && Body->GetSkeleton() == InAnimInstance->CurrentSkeleton)
+			if (OwnedMontageInstanceId != INDEX_NONE) StopOwnedMontage(MutableInstance);
+			SilentMontage = nullptr;
+			if (bNew)
 			{
-				Clip = Body;
-				bMatched = true;
-				const auto Motion = Instance->CurrentActionAnimationSignal.AnimationType;
-				const auto Gait = Instance->CurrentBaseAnimationSignal.AnimationType;
-				// 移动中保留下半身步态，使用动作只影响上半身。
-				const bool bMoving = Gait == ELxCharacterMotionType::Move || Gait == ELxCharacterMotionType::MediumMove ||
-					Gait == ELxCharacterMotionType::Run || Gait == ELxCharacterMotionType::Airborne ||
-					Gait == ELxCharacterMotionType::JumpStart || Gait == ELxCharacterMotionType::Flying;
-				const bool bMovingHurt = Motion == ELxCharacterMotionType::Hurt &&
-					(Gait == ELxCharacterMotionType::Move || Gait == ELxCharacterMotionType::MediumMove || Gait == ELxCharacterMotionType::Run);
-				bBodyAction = !LxCharacterMotion::IsAttack(Motion) && !bMovingHurt &&
-					!(Motion == ELxCharacterMotionType::UseConsumable && bMoving);
+				SelectedAsset = Desired;
+				SelectedSequence = Cast<UAnimSequenceBase>(Desired);
+				bSequenceChanged = true;
+				if (auto* Montage = Cast<UAnimMontage>(Desired))
+				{
+					const FName Slot = Montage->SlotAnimTracks.IsEmpty() ? NAME_None : Montage->SlotAnimTracks[0].SlotName;
+					if (Slot != MontageSlot.SlotName || !Animation || !Animation->IsA<UAnimMontage>())
+					{
+						MontageSlot.SlotName = Slot;
+						bNewSlot = true;
+					}
+				}
 			}
 		}
-		else if (Set && MotionType == ELxCharacterMotionType::Idle && Set->ShieldIdle)
-		{
-			const auto* Visual = Character->FindComponentByClass<ULxEquipmentVisualComponent>();
-			const auto* Behavior = Character->GetCharacterBehaviorControlComponent();
-			if (Visual && Behavior && Behavior->IsCombatStanceActive() && Visual->HasMeleeWeapon() && Visual->HasShield())
-				Clip = Set->ShieldIdle;
-		}
-		else if (Set && (MotionType == ELxCharacterMotionType::Move || MotionType == ELxCharacterMotionType::MediumMove || MotionType == ELxCharacterMotionType::Run))
-		{
-			auto Gait = MotionType == ELxCharacterMotionType::Move ? Set->Walk : MotionType == ELxCharacterMotionType::Run ? Set->Sprint : Set->Jog;
-			if (Gait) Clip = Gait;
-			const FVector Local = Character->GetActorQuat().UnrotateVector(Character->GetVelocity());
-			UAnimSequence* Side = nullptr;
-			if (FMath::Abs(Local.Y) > FMath::Abs(Local.X)) Side = Local.Y < 0.0 ? Set->StrafeLeft.Get() : Set->StrafeRight.Get();
-			else if (Local.X < 0.0) Side = Set->BackWalk;
-			if (Side && Side->GetSkeleton() == InAnimInstance->CurrentSkeleton)
-			{
-				Clip = Side;
-				DirectionalRate = FMath::Clamp(Local.Size2D() * 0.01 / FMath::Max(0.01f, Set->WalkMetersPerSecond), 0.05, 3.0);
-			}
-		}
-		if (bMatched && Clip->GetSkeleton() == InAnimInstance->CurrentSkeleton && SelectedSequence != Clip)
-		{
-			SelectedSequence = Clip;
-			bSequenceChanged = true;
-		}
-	}
-	bHoldPose = bMatched && bAttackChannel && Instance->CurrentActionAnimationSignal.bHoldPose;
-	if (Instance && bMatched)
-	{
-		AutomaticPlayRate = bAttackChannel ? Instance->CurrentActionAnimationPlayRate : Instance->CurrentBaseAnimationPlayRate;
-		if (DirectionalRate > 0.0f) AutomaticPlayRate = DirectionalRate;
-		if (!FMath::IsFinite(AutomaticPlayRate)) AutomaticPlayRate = 1.0f;
-		if (bHoldPose) AutomaticPlayRate = 0.0f;
-		bLoop = bAttackChannel ? (MotionType == ELxCharacterMotionType::Defend || Instance->bCurrentActionAnimationLoop) : Instance->bCurrentBaseAnimationLoop;
+		bAllowNotifies = bNotify;
+		bHoldPose = Signal.bHoldPose;
+		bAllowRoot = bPlan && Plan.bApplyRootMotion;
+		bUseGraphInput = !bPlan || Plan.bFromGraph;
+		ManualPosition = bPlan ? Plan.Position : -1.00f;
+		ResolvedInput = Plan.BlendInput;
+		SeekTime = bPlan ? Plan.StartPosition : 0.00f;
+		AutomaticPlayRate = FMath::IsFinite(Signal.PlayRate) ? Signal.PlayRate : 1.00f;
+		if (bHoldPose || ManualPosition >= 0.00f) AutomaticPlayRate = 0.00f;
+		bLoop = Signal.bLoop || (!bPlan && Signal.AnimationType == ELxCharacterMotionType::Defend);
 		RequestId = bAttackChannel ? Instance->ActionAnimationPlayRequestId : 0;
+		NotifySource.MotionId = bPlan ? Plan.StateId : FGuid();
 		NotifySource.bActionChannel = bAttackChannel;
-		NotifySource.SkillId = bAttackChannel ? Instance->CurrentActionAnimationSignal.SkillId : FGameplayTag();
-		NotifySource.CastId = bAttackChannel ? Instance->CurrentActionAnimationSignal.CastId : FGuid();
+		NotifySource.SkillId = bAttackChannel ? Signal.SkillId : FGameplayTag();
+		NotifySource.CastId = bAttackChannel ? Signal.CastId : FGuid();
+		PoseState = {};
+		PoseState.bUseBoneBlend = bAttackChannel && bUseBoneBlend;
+		if (bPlan)
+		{
+			PoseState.bUseBoneBlend = bAttackChannel && Plan.Style.Layer == ELxMotionLayer::UpperBody;
+			PoseState.BranchBone = Plan.Style.BranchBone;
+			PoseState.BlendIn = Plan.Style.BlendIn;
+			PoseState.BlendOut = Plan.Style.BlendOut;
+			PoseState.Depth = Plan.MaxDepth;
+			PoseState.Weight = Plan.Style.OverlayWeight;
+			if (bAttackChannel && Plan.bAdditive && !Desired->IsA<UAnimMontage>())
+			{
+				const auto* Blend = Cast<UBlendSpace>(Desired);
+				PoseState.Additive = Blend ? (Blend->IsValidAdditiveType(AAT_RotationOffsetMeshSpace) ? AAT_RotationOffsetMeshSpace : AAT_LocalSpaceBase)
+					: SelectedSequence->GetAdditiveAnimType();
+			}
+		}
 	}
-	if (UAnimMontage* Montage = Cast<UAnimMontage>(Animation))
+	if (UAnimMontage* Montage = Cast<UAnimMontage>(SelectedAsset))
 	{
 		// 原生蒙太奇操作仅允许在游戏线程执行；图首次相关后一帧开始播放。
-		UAnimInstance* MutableInstance = const_cast<UAnimInstance*>(InAnimInstance);
-		if (!bReceiveAnimationNotifies)
+		if (!bAllowNotifies && (bMatched || bCachePlaybackLastFrame || SilentMontage))
 		{
 			if (!SilentMontage)
 			{
@@ -174,15 +168,17 @@ void FLxAnimNode_ActionPlayer::PreUpdate(const UAnimInstance* InAnimInstance)
 			{
 				// 同动作新请求替换自己拥有的旧实例，避免两个实例重复通知或争用插槽。
 				if (bOwnsActive) MutableInstance->Montage_Stop(0.0f, Montage);
-				if (MutableInstance->Montage_Play(Montage, AutomaticPlayRate, EMontagePlayReturnType::MontageLength, 0.0f, false) > 0.0f)
+				const float StartTime = ManualPosition >= 0.00f ? ManualPosition * Montage->GetPlayLength() : SeekTime;
+				if (MutableInstance->Montage_Play(Montage, AutomaticPlayRate, EMontagePlayReturnType::MontageLength, StartTime, false) > 0.0f)
 				{
 					Active = MutableInstance->GetActiveInstanceForMontage(Montage);
 					OwnedMontageInstanceId = Active ? Active->GetInstanceID() : INDEX_NONE;
+					if (Active && !bAllowRoot) Active->PushDisableRootMotion();
 					if (ULxAnimInstanceBase* ActionInstance = Cast<ULxAnimInstanceBase>(MutableInstance))
 						ActionInstance->RegisterActionMontageSource(OwnedMontageInstanceId, NotifySource);
 					// 缓存保持非循环蒙太奇的末帧，直到信号或上游选择发生变化。
 					if (Active && (bCachePlaybackLastFrame || bHoldPose)) Active->bEnableAutoBlendOut = false;
-					if (!bReceiveAnimationNotifies && OwnedMontageInstanceId != INDEX_NONE)
+					if (!bAllowNotifies && OwnedMontageInstanceId != INDEX_NONE)
 						if (ULxAnimInstanceBase* ActionInstance = Cast<ULxAnimInstanceBase>(MutableInstance))
 							ActionInstance->DisableActionMontageNotifies(OwnedMontageInstanceId);
 				}
@@ -191,6 +187,7 @@ void FLxAnimNode_ActionPlayer::PreUpdate(const UAnimInstance* InAnimInstance)
 			else if (bOwnsActive)
 			{
 				if (bHoldPose) Active->bEnableAutoBlendOut = false;
+				if (ManualPosition >= 0.00f) MutableInstance->Montage_SetPosition(Montage, ManualPosition * Montage->GetPlayLength());
 				MutableInstance->Montage_SetPlayRate(Montage, AutomaticPlayRate);
 			}
 		}
@@ -206,9 +203,9 @@ void FLxAnimNode_ActionPlayer::PreUpdate(const UAnimInstance* InAnimInstance)
 
 void FLxAnimNode_ActionPlayer::Update_AnyThread(const FAnimationUpdateContext& Context)
 {
-	GetEvaluateGraphExposedInputs().Execute(Context);
+	if (!bNativeReceiver) GetEvaluateGraphExposedInputs().Execute(Context);
 	UE::Anim::TScopedGraphMessage<FLxActionEventScope> EventScope(Context, NotifySource);
-	if (bReceiveAnimationNotifies) UpdatePlayer(Context);
+	if (bAllowNotifies) UpdatePlayer(Context);
 	else
 	{
 		UE::Anim::TScopedGraphMessage<FLxActionNotifyScope> Scope(Context);
@@ -225,28 +222,43 @@ void FLxAnimNode_ActionPlayer::UpdatePlayer(const FAnimationUpdateContext& Conte
 	bRelevantLastFrame = Context.GetFinalBlendWeight() > ZERO_ANIMWEIGHT_THRESH;
 	bCachePlaybackLastFrame = bContinueFromCache;
 	const bool bPlaying = bMatched || (bContinueFromCache && bHasPlayed);
-	if (Cast<UAnimMontage>(Animation))
+	if (Cast<UAnimMontage>(SelectedAsset))
 	{
+		if (bNewSlot)
+		{
+			MontageSlot = FAnimNode_Slot();
+			const auto* Asset = CastChecked<UAnimMontage>(SelectedAsset);
+			if (!Asset->SlotAnimTracks.IsEmpty()) MontageSlot.SlotName = Asset->SlotAnimTracks[0].SlotName;
+			MontageSlot.Initialize_AnyThread(FAnimationInitializeContext(Context.AnimInstanceProxy));
+			bNewSlot = false;
+		}
 		MontageSlot.Update_AnyThread(Context);
 	}
 	else if (bPlaying)
 	{
 		const bool bRestart = bRestartFromCache || !bWasMatched || LastRequestId != RequestId || bSequenceChanged;
-		if (Cast<UBlendSpace>(Animation))
+		if (Cast<UBlendSpace>(SelectedAsset))
 		{
-			BlendPlayer.SetPosition(BlendPosition);
+			BlendPlayer.SetBlendSpace(CastChecked<UBlendSpace>(SelectedAsset));
+			BlendPlayer.SetPosition(bUseGraphInput ? BlendPosition : ResolvedInput);
 			BlendPlayer.SetPlayRate(AutomaticPlayRate);
 			BlendPlayer.SetLoop(bLoop);
 			if (bRestart) BlendPlayer.Initialize_AnyThread(FAnimationInitializeContext(Context.AnimInstanceProxy));
-			BlendPlayer.Update_AnyThread(Context);
+			if (ManualPosition >= 0.00f) BlendPlayer.SetAccumulatedTime(ManualPosition);
+			else if (bRestart && SeekTime > 0.00f && SelectedAsset->GetPlayLength() > 0.00f)
+				BlendPlayer.SetAccumulatedTime(FMath::Clamp(SeekTime / SelectedAsset->GetPlayLength(), 0.00f, 1.00f));
+			BlendPlayer.Update_AnyThread(Context.FractionalWeightAndRootMotion(1.00f, bAllowRoot ? 1.00f : 0.00f));
 		}
 		else
 		{
-            SequencePlayer.SetSequence(SelectedSequence);
+			SequencePlayer.SetSequence(SelectedSequence);
 			SequencePlayer.SetPlayRate(AutomaticPlayRate);
 			SequencePlayer.SetLoopAnimation(bLoop);
-			if (bRestart) SequencePlayer.SetAccumulatedTime(0.0f);
-			SequencePlayer.Update_AnyThread(Context);
+			if (bSequenceChanged) SequencePlayer.Initialize_AnyThread(FAnimationInitializeContext(Context.AnimInstanceProxy));
+			if (ManualPosition >= 0.00f && SelectedSequence)
+				SequencePlayer.SetAccumulatedTime(ManualPosition * SelectedSequence->GetPlayLength());
+			else if (bRestart) SequencePlayer.SetAccumulatedTime(SeekTime);
+			SequencePlayer.Update_AnyThread(Context.FractionalWeightAndRootMotion(1.00f, bAllowRoot ? 1.00f : 0.00f));
 		}
 		bHasPlayed = true;
         bSequenceChanged = false;
@@ -257,26 +269,26 @@ void FLxAnimNode_ActionPlayer::UpdatePlayer(const FAnimationUpdateContext& Conte
 
 void FLxAnimNode_ActionPlayer::Evaluate_AnyThread(FPoseContext& Output)
 {
-	if (Cast<UAnimMontage>(Animation)) MontageSlot.Evaluate_AnyThread(Output);
+	if (Cast<UAnimMontage>(SelectedAsset)) MontageSlot.Evaluate_AnyThread(Output);
 	else if (!bHasPlayed) Output.ResetToRefPose();
-	else if (Cast<UBlendSpace>(Animation)) BlendPlayer.Evaluate_AnyThread(Output);
+	else if (Cast<UBlendSpace>(SelectedAsset)) BlendPlayer.Evaluate_AnyThread(Output);
 	else SequencePlayer.Evaluate_AnyThread(Output);
 }
 
 bool FLxAnimNode_ActionPlayer::CollectPlaybackEnd(UAnimInstance* Instance, FLxCharacterAnimationEvent& OutEvent)
 {
 	if (!bAttackChannel || !NotifySource.CastId.IsValid() || CompletedCastId == NotifySource.CastId
-		|| bLoop || bHoldPose || !bRelevantLastFrame) return false;
+		|| !bMatched || bLoop || bHoldPose || !bRelevantLastFrame || ManualPosition >= 0.00f) return false;
 	float Position = 0.0f;
 	float Length = 0.0f;
-	if (Cast<UAnimMontage>(Animation))
+	if (Cast<UAnimMontage>(SelectedAsset))
 	{
 		const FAnimMontageInstance* Montage = Instance->GetMontageInstanceForID(OwnedMontageInstanceId);
 		if (!Montage || !Montage->Montage) return false;
 		Position = Montage->GetPosition();
 		Length = Montage->Montage->GetPlayLength();
 	}
-	else if (Cast<UBlendSpace>(Animation))
+	else if (Cast<UBlendSpace>(SelectedAsset))
 	{
 		Position = BlendPlayer.GetCurrentAssetTime();
 		Length = BlendPlayer.GetCurrentAssetLength();
@@ -296,4 +308,17 @@ bool FLxAnimNode_ActionPlayer::CollectPlaybackEnd(UAnimInstance* Instance, FLxCh
 void FLxAnimNode_ActionPlayer::GatherDebugData(FNodeDebugData& DebugData)
 {
 	DebugData.AddDebugItem(FString::Printf(TEXT("动作匹配=%s 自动速率=%.2f"), bMatched ? TEXT("是") : TEXT("否"), AutomaticPlayRate));
+}
+
+float FLxAnimNode_ActionPlayer::PlaybackProgress(UAnimInstance* Instance) const
+{
+	if (ManualPosition >= 0.00f) return ManualPosition;
+	if (Cast<UAnimMontage>(SelectedAsset))
+	{
+		const auto* Montage = Instance->GetMontageInstanceForID(OwnedMontageInstanceId);
+		if (!Montage || !Montage->Montage) return 0.00f;
+		return FMath::Clamp(Montage->GetPosition() / FMath::Max(0.01f, Montage->Montage->GetPlayLength()), 0.00f, 1.00f);
+	}
+	if (Cast<UBlendSpace>(SelectedAsset)) return FMath::Clamp(BlendPlayer.GetAccumulatedTime(), 0.00f, 1.00f);
+	return PosePhase();
 }

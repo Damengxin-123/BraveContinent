@@ -1,7 +1,7 @@
 #include "LxProfessionWidget.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "LxProfessionUIData.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/Model/Entry/DataType/LxEntry.h"
 #include "LxARPG/LxSource/Model/Profession/Logic/LxProfessionDefinition.h"
 #include "Components/Button.h"
@@ -20,7 +20,7 @@
 void ULxProfessionWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
-	BindDataTransferComponent(m_pCharacterDataTransferComponent);
+	BindTransaction(CharacterTransaction);
 	if (auto* Button = Cast<UButton>(GetWidgetFromName(TEXT("查询战斗职业")))) Button->OnClicked.AddUniqueDynamic(this, &ThisClass::ShowCombatProfessions);
 	if (auto* Button = Cast<UButton>(GetWidgetFromName(TEXT("查询采集职业")))) Button->OnClicked.AddUniqueDynamic(this, &ThisClass::ShowGatheringProfessions);
 	if (auto* Button = Cast<UButton>(GetWidgetFromName(TEXT("查询制造职业")))) Button->OnClicked.AddUniqueDynamic(this, &ThisClass::ShowCraftingProfessions);
@@ -87,87 +87,39 @@ void ULxProfessionWidget::RefreshProfessionPresentation()
 		Bar->SetPercent(bMax ? 1.f : Data && Required > 0.f ? FMath::Clamp(Data->CurrentExperience / Required, 0.f, 1.f) : 0.f);
 }
 
-void ULxProfessionWidget::UpdateUIComponents(ULxCharacterDataTransferComponent* CharacterDataTransferComponent)
+void ULxProfessionWidget::UpdateUIComponents(ULxCharacterDataTransactionComponent* InTransaction)
 {
-	BindDataTransferComponent(CharacterDataTransferComponent);
-	Super::UpdateUIComponents(CharacterDataTransferComponent);
+	BindTransaction(InTransaction);
+	Super::UpdateUIComponents(InTransaction);
 	RefreshProfessionList();
 }
 
 void ULxProfessionWidget::NativeDestruct()
 {
 	// 窗口移出界面时解绑事件，保留角色引用供再次构造时重新绑定。
-	auto* PreviousData = m_pCharacterDataTransferComponent.Get();
-	UnbindDataTransferComponent();
-	m_pCharacterDataTransferComponent = PreviousData;
+	auto* PreviousData = CharacterTransaction.Get();
+	UnbindTransaction();
+	CharacterTransaction = PreviousData;
 	Super::NativeDestruct();
 }
 
 void ULxProfessionWidget::RefreshProfessionList()
 {
-	ProfessionListUIDataList.Reset();
-	SelectedProfessionUIData = nullptr;
-
-	if (m_pCharacterDataTransferComponent == nullptr)
-	{
-		SelectedProfessionIDTag = FGameplayTag();
-		NotifyProfessionListUpdated();
-		RefreshSelectedProfessionLevelList();
-		return;
-	}
-
-	// 按职业体系的配置顺序展示，列表项仅为当前角色已学习的职业构建。
-	TArray<ULxProfessionDefinition*> ProfessionDefinitions;
-	m_pCharacterDataTransferComponent->GetAllProfessionDefinitions(ProfessionDefinitions);
-
-	for (ULxProfessionDefinition* ProfessionDefinition : ProfessionDefinitions)
-	{
-		if (!ProfessionDefinition || (ProfessionTypeFilter != ELxProfessionType::None && ProfessionDefinition->GetProfessionType() != ProfessionTypeFilter))
-		{
-			continue;
-		}
-
-		if (ULxProfessionListItemUIData* UIData = BuildProfessionListItemUIData(ProfessionDefinition))
-		{
-			ProfessionListUIDataList.Add(UIData);
-			if (UIData->bSelected)
-			{
-				SelectedProfessionUIData = UIData;
-			}
-		}
-	}
-
-	if (SelectedProfessionUIData == nullptr && !ProfessionListUIDataList.IsEmpty())
-	{
-		ULxProfessionListItemUIData* FirstUIData = Cast<ULxProfessionListItemUIData>(ProfessionListUIDataList[0]);
-		if (FirstUIData != nullptr)
-		{
-			SelectedProfessionIDTag = FirstUIData->ProfessionIDTag;
-			FirstUIData->bSelected = true;
-			SelectedProfessionUIData = FirstUIData;
-		}
-	}
-	else if (SelectedProfessionUIData == nullptr)
-	{
-		SelectedProfessionIDTag = FGameplayTag();
-	}
-
-	NotifyProfessionListUpdated();
-	RefreshSelectedProfessionLevelList();
+	RequestUIRefresh();
 }
 
 void ULxProfessionWidget::RefreshSelectedProfessionLevelList()
 {
 	ProfessionLevelUIDataList.Reset();
 
-	if (m_pCharacterDataTransferComponent == nullptr || !SelectedProfessionIDTag.IsValid())
+	if (CharacterTransaction == nullptr || !SelectedProfessionIDTag.IsValid())
 	{
 		NotifyProfessionLevelListUpdated();
 		NotifySelectedProfessionUpdated();
 		return;
 	}
 
-	ULxProfessionDefinition* ProfessionDefinition = m_pCharacterDataTransferComponent->GetProfessionDefinition(SelectedProfessionIDTag);
+	ULxProfessionDefinition* ProfessionDefinition = CharacterTransaction->GetProfessionDefinition(SelectedProfessionIDTag);
 	if (ProfessionDefinition == nullptr)
 	{
 		NotifyProfessionLevelListUpdated();
@@ -176,7 +128,7 @@ void ULxProfessionWidget::RefreshSelectedProfessionLevelList()
 	}
 
 	FLxProfessionRuntimeData ProfessionRuntimeData;
-	m_pCharacterDataTransferComponent->GetProfessionRuntimeData(SelectedProfessionIDTag, ProfessionRuntimeData);
+	CharacterTransaction->GetProfessionRuntimeData(SelectedProfessionIDTag, ProfessionRuntimeData);
 
 	const int32 MaxLevel = ProfessionDefinition->GetMaxLevel();
 	for (int32 Level = 1; Level <= MaxLevel; ++Level)
@@ -280,38 +232,38 @@ void ULxProfessionWidget::GetSelectedProfessionInfluenceDisplayText(FText& OutIn
 	bOutHasInfluenceDisplayText = false;
 }
 
-void ULxProfessionWidget::BindDataTransferComponent(ULxCharacterDataTransferComponent* InDataTransferComponent)
+void ULxProfessionWidget::BindTransaction(ULxCharacterDataTransactionComponent* InTransaction)
 {
-	UnbindDataTransferComponent();
-	m_pCharacterDataTransferComponent = InDataTransferComponent;
+	UnbindTransaction();
+	CharacterTransaction = InTransaction;
 
-	if (m_pCharacterDataTransferComponent != nullptr)
+	if (CharacterTransaction != nullptr)
 	{
-		m_pCharacterDataTransferComponent->OnProfessionChanged.RemoveAll(this);
-		m_pCharacterDataTransferComponent->OnProfessionChanged.AddUObject(this, &ULxProfessionWidget::HandleProfessionChanged);
+		CharacterTransaction->OnProfessionChanged.RemoveAll(this);
+		CharacterTransaction->OnProfessionChanged.AddUObject(this, &ULxProfessionWidget::HandleProfessionChanged);
 	}
 }
 
-void ULxProfessionWidget::UnbindDataTransferComponent()
+void ULxProfessionWidget::UnbindTransaction()
 {
-	if (m_pCharacterDataTransferComponent != nullptr)
+	if (CharacterTransaction != nullptr)
 	{
-		m_pCharacterDataTransferComponent->OnProfessionChanged.RemoveAll(this);
+		CharacterTransaction->OnProfessionChanged.RemoveAll(this);
 	}
 
-	m_pCharacterDataTransferComponent = nullptr;
+	CharacterTransaction = nullptr;
 }
 
 ULxProfessionListItemUIData* ULxProfessionWidget::BuildProfessionListItemUIData(ULxProfessionDefinition* ProfessionDefinition)
 {
-	if (ProfessionDefinition == nullptr || m_pCharacterDataTransferComponent == nullptr)
+	if (ProfessionDefinition == nullptr || CharacterTransaction == nullptr)
 	{
 		return nullptr;
 	}
 
 	const FGameplayTag ProfessionIDTag = ProfessionDefinition->GetProfessionIDTag();
 	FLxProfessionRuntimeData RuntimeData;
-	if (!m_pCharacterDataTransferComponent->GetProfessionRuntimeData(ProfessionIDTag, RuntimeData))
+	if (!CharacterTransaction->GetProfessionRuntimeData(ProfessionIDTag, RuntimeData))
 	{
 		return nullptr;
 	}
@@ -429,11 +381,11 @@ ULxProfessionDetailUIData* ULxProfessionWidget::BuildSelectedProfessionDetailUID
 		DetailUIData->StateRequirements = ProfessionDefinition->GetStateRequirements();
 		DetailUIData->InfluenceRules = ProfessionDefinition->GetInfluenceRules();
 
-		const FLxProfessionRichDisplayTextResult RequirementDisplayTextResult = LxProfessionDisplayTools::BuildRequirementDisplayText(ProfessionDefinition, m_pCharacterDataTransferComponent);
+		const FLxProfessionRichDisplayTextResult RequirementDisplayTextResult = LxProfessionDisplayTools::BuildRequirementDisplayText(ProfessionDefinition, CharacterTransaction);
 		DetailUIData->RequirementDisplayText = RequirementDisplayTextResult.DisplayText;
 		DetailUIData->bHasRequirementDisplayText = RequirementDisplayTextResult.bHasDisplayText;
 
-		const FLxProfessionRichDisplayTextResult InfluenceDisplayTextResult = LxProfessionDisplayTools::BuildInfluenceDisplayText(ProfessionDefinition, m_pCharacterDataTransferComponent);
+		const FLxProfessionRichDisplayTextResult InfluenceDisplayTextResult = LxProfessionDisplayTools::BuildInfluenceDisplayText(ProfessionDefinition, CharacterTransaction);
 		DetailUIData->InfluenceDisplayText = InfluenceDisplayTextResult.DisplayText;
 		DetailUIData->bHasInfluenceDisplayText = InfluenceDisplayTextResult.bHasDisplayText;
 	}
@@ -479,7 +431,7 @@ TArray<FText> ULxProfessionWidget::BuildLevelEffectTextList(const FLxProfessionL
 	TArray<FText> EffectTextList;
 	OutIcons.Reset();
 	FLxTypedAttributeSnapshot Snapshot;
-	if (m_pCharacterDataTransferComponent) m_pCharacterDataTransferComponent->GetAllCharacterAttributes(Snapshot);
+	if (CharacterTransaction) CharacterTransaction->GetTypedAttributeSnapshot(Snapshot);
 	for (const FLxEntryQuote& EntryQuote : LevelEffectConfig.LevelEntryQuotes)
 	{
 		if (ULxEntryObjectBase* EntryObject = ULxEntryObjectBase::CreateEnterObject(this, EntryQuote))
@@ -551,4 +503,58 @@ void ULxProfessionWidget::HandleProfessionChanged()
 void ULxProfessionWidget::HandleProfessionListItemSelectRequested(ULxProfessionListItemUIData* InProfessionListItemData)
 {
 	SelectProfessionByListItemData(InProfessionListItemData);
+}
+
+void ULxProfessionWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	ProfessionListUIDataList.Reset();
+	SelectedProfessionUIData = nullptr;
+
+	if (CharacterTransaction == nullptr)
+	{
+		SelectedProfessionIDTag = FGameplayTag();
+		NotifyProfessionListUpdated();
+		RefreshSelectedProfessionLevelList();
+		return;
+	}
+
+	// 按职业体系的配置顺序展示，列表项仅为当前角色已学习的职业构建。
+	TArray<ULxProfessionDefinition*> ProfessionDefinitions;
+	CharacterTransaction->GetAllProfessionDefinitions(ProfessionDefinitions);
+
+	for (ULxProfessionDefinition* ProfessionDefinition : ProfessionDefinitions)
+	{
+		if (!ProfessionDefinition || (ProfessionTypeFilter != ELxProfessionType::None && ProfessionDefinition->GetProfessionType() != ProfessionTypeFilter))
+		{
+			continue;
+		}
+
+		if (ULxProfessionListItemUIData* UIData = BuildProfessionListItemUIData(ProfessionDefinition))
+		{
+			ProfessionListUIDataList.Add(UIData);
+			if (UIData->bSelected)
+			{
+				SelectedProfessionUIData = UIData;
+			}
+		}
+	}
+
+	if (SelectedProfessionUIData == nullptr && !ProfessionListUIDataList.IsEmpty())
+	{
+		ULxProfessionListItemUIData* FirstUIData = Cast<ULxProfessionListItemUIData>(ProfessionListUIDataList[0]);
+		if (FirstUIData != nullptr)
+		{
+			SelectedProfessionIDTag = FirstUIData->ProfessionIDTag;
+			FirstUIData->bSelected = true;
+			SelectedProfessionUIData = FirstUIData;
+		}
+	}
+	else if (SelectedProfessionUIData == nullptr)
+	{
+		SelectedProfessionIDTag = FGameplayTag();
+	}
+
+	NotifyProfessionListUpdated();
+	RefreshSelectedProfessionLevelList();
 }

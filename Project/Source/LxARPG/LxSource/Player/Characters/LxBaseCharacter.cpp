@@ -1,37 +1,25 @@
 #include "LxBaseCharacter.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterMovementControlComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterMovementManagementComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "NavigationInvokerComponent.h"
+#include "LxARPG/LxSource/Player/Characters/LxAICharacter.h"
+#include "LxARPG/LxSource/Systems/NavigationSystem/LxNpcPathSubsystem.h"
 #include "LxARPG/LxSource/Systems/SettingSystem/LxGameSettings.h"
 #include "LxSource/World/Audio/LxGameplayAudioComponent.h"
-#include "LxARPG/LxSource/Model/Item/EquipmentVisual/LxEquipmentVisualComponent.h"
 
 #include "LxCharacterIDTags.h"
 #include "LxCharacterNameTags.h"
 
-#include "LxARPG/LxSource/Model/Animation/Logic/LxCharacterAnimationProcessComponent.h"
-#include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxInteractableComponent.h"
 #include "LxARPG/LxSource/Model/Tags/LxGameplayTags.h"
-#include "LxARPG/LxSource/Model/Buff/Logic/LxCharacterBuffComponent.h"
-#include "LxARPG/LxSource/Model/BehaviorControl/LxCharacterBehaviorControlComponent.h"
-#include "LxARPG/LxSource/Model/BehaviorControl/LxCharacterLocomotionComponent.h"
-#include "LxARPG/LxSource/Model/CloseCombat/Logic/LxCharacterCloseCombatComponent.h"
-#include "LxARPG/LxSource/Model/Combat/Logic/LxCharacterCombatComponent.h"
-#include "LxARPG/LxSource/Model/Content/Logic/LxCharacterContentComponent.h"
 #include "LxARPG/LxSource/Model/CharacterPoint/Logic/LxCharacterAnchorPointComponent.h"
-#include "LxARPG/LxSource/Model/Effect/Logic/LxCharacterEffectComponent.h"
-#include "LxARPG/LxSource/Model/Effect/Logic/LxCharacterEffectCacheComponent.h"
-#include "LxARPG/LxSource/Model/Effect/Logic/LxCharacterEffectProcessComponent.h"
-#include "LxARPG/LxSource/Model/Effect/Logic/LxCharacterEffectTransferComponent.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterEntryPackage.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterCombatManagementComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataManagementComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterItemManagementComponent.h"
 #include "LxARPG/LxSource/Model/Entry/DataType/LxEntry.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterBackpackComponent.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterEquipmentComponent.h"
-#include "LxARPG/LxSource/Model/Lifecycle/Logic/LxCharacterLifecycleComponent.h"
-#include "LxARPG/LxSource/Model/Profession/Logic/LxCharacterProfessionComponent.h"
-#include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkillBackpackComponent.h"
-#include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkillCastComponent.h"
-#include "LxARPG/LxSource/Model/State/Logic/LxCharacterStateComponent.h"
-#include "LxARPG/LxSource/Model/Test/Logic/LxCharacterTestComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/WidgetComponent.h"
@@ -54,24 +42,17 @@ ALxBaseCharacter::ALxBaseCharacter()
 	NpcNameplate->SetGenerateOverlapEvents(false);
 	NpcNameplate->SetCastShadow(false);
 	NpcNameplate->SetVisibility(false);
-	CreateDefaultSubobject<ULxEquipmentVisualComponent>(TEXT("装备表现组件"));
 	CreateDefaultSubobject<ULxGameplayAudioComponent>(TEXT("角色音效组件"));
 	bReplicates = true;
 	SetReplicateMovement(true);
 	CharacterIDTag = LxTag_CharacterID_DefaultCharacter;
 	CharacterNameIDTag = LxTag_UnitNaming_DefaultNaming;
-	m_pCharacterLocomotionComponent = CreateDefaultSubobject<ULxCharacterLocomotionComponent>(TEXT("角色运动组件"));
-	m_pCharacterAnimationProcessComponent = CreateDefaultSubobject<ULxCharacterAnimationProcessComponent>(TEXT("CharacterAnimationProcessComponent"));
-	m_pCharacterContentComponent = CreateDefaultSubobject<ULxCharacterContentComponent>(TEXT("角色内容组件"));
-	m_pCharacterAttributeComponent = CreateDefaultSubobject<ULxCharacterAttributeComponent>(TEXT("CharacterAttributeComponent"));
-	m_pCharacterSpecialAttributeComponent = m_pCharacterAttributeComponent;
-	m_pCharacterEffectComponent = CreateDefaultSubobject<ULxCharacterEffectComponent>(TEXT("角色效果组件"));
-	m_pCharacterEffectProcessComponent = m_pCharacterEffectComponent;
-	m_pCharacterDataTransferComponent = CreateDefaultSubobject<ULxCharacterDataTransferComponent>(TEXT("CharacterDataTransferComponent"));
-	m_pCharacterTestComponent = CreateDefaultSubobject<ULxCharacterTestComponent>(TEXT("CharacterTestComponent"));
-	m_pCharacterCombatComponent = CreateDefaultSubobject<ULxCharacterCombatComponent>(TEXT("角色战斗组件"));
-	m_pSkillCastComponent = m_pCharacterCombatComponent;
-	m_pCharacterCloseCombatComponent = m_pCharacterCombatComponent;
+	DataTransactionComponent = CreateDefaultSubobject<ULxCharacterDataTransactionComponent>(TEXT("角色数据事务接口组件"));
+	DataManagementComponent = CreateDefaultSubobject<ULxCharacterDataManagementComponent>(TEXT("角色数据管理组件"));
+	CreateDefaultSubobject<ULxCharacterMovementControlComponent>(TEXT("角色移动控制组件"));
+	CreateDefaultSubobject<ULxCharacterMovementManagementComponent>(TEXT("角色运动管理组件"));
+	CombatManagementComponent = CreateDefaultSubobject<ULxCharacterCombatManagementComponent>(TEXT("角色战斗管理组件"));
+	ItemManagementComponent = CreateDefaultSubobject<ULxCharacterItemManagementComponent>(TEXT("角色物品管理组件"));
 	m_pSkillReleaseAnchorPoint = CreateDefaultSubobject<ULxCharacterAnchorPointComponent>(TEXT("SkillReleaseAnchorPoint"));
 	m_pSkillReleaseAnchorPoint->SetupAttachment(GetRootComponent());
 	m_pSkillReleaseAnchorPoint->SetRelativeLocation(FVector(80.f, 0.f, 60.f));
@@ -83,9 +64,9 @@ ALxBaseCharacter::ALxBaseCharacter()
 
 ULxCharacterAnchorPointComponent* ALxBaseCharacter::GetSkillReleaseAnchorPoint() const
 {
-	const auto* Behavior = GetCharacterBehaviorControlComponent();
+	const auto* Behavior = DataTransactionComponent.Get();
 	if (Behavior && Behavior->IsCombatStanceActive())
-		if (const auto* Equipment = FindComponentByClass<ULxEquipmentVisualComponent>())
+		if (const auto* Equipment = FindComponentByClass<ULxCharacterDataTransactionComponent>())
 			if (auto* Point = Equipment->GetWeaponReleasePoint()) return Point;
 	return m_pSkillReleaseAnchorPoint;
 }
@@ -98,65 +79,15 @@ FTransform ALxBaseCharacter::GetSkillReleaseAnchorTransform() const
 	return Origin;
 }
 
-ULxCharacterBehaviorControlComponent* ALxBaseCharacter::GetCharacterBehaviorControlComponent() const
-{
-	return m_pCharacterLocomotionComponent;
-}
-
-ULxCharacterBackpackModule* ALxBaseCharacter::GetCharacterBackpackComponent() const
-{
-	return m_pCharacterContentComponent ? m_pCharacterContentComponent->GetBackpackModule() : nullptr;
-}
-
-ULxCharacterBuffModule* ALxBaseCharacter::GetCharacterBuffComponent() const
-{
-	return m_pCharacterContentComponent ? m_pCharacterContentComponent->GetBuffModule() : nullptr;
-}
-
-ULxCharacterEquipmentModule* ALxBaseCharacter::GetCharacterEquipmentComponent() const
-{
-	return m_pCharacterContentComponent ? m_pCharacterContentComponent->GetEquipmentModule() : nullptr;
-}
-
-ULxSkillBackpackModule* ALxBaseCharacter::GetSkillBackpackComponent() const
-{
-	return m_pCharacterContentComponent ? m_pCharacterContentComponent->GetSkillBackpackModule() : nullptr;
-}
-
-ULxCharacterProfessionModule* ALxBaseCharacter::GetCharacterProfessionComponent() const
-{
-	return m_pCharacterContentComponent ? m_pCharacterContentComponent->GetProfessionModule() : nullptr;
-}
-
-ULxCharacterEffectProcessModule* ALxBaseCharacter::GetCharacterEffectProcessComponent() const
-{
-	return m_pCharacterEffectComponent ? m_pCharacterEffectComponent->GetProcessModule() : nullptr;
-}
-
-ULxCharacterEffectCacheModule* ALxBaseCharacter::GetCharacterEffectCacheComponent() const
-{
-	return m_pCharacterEffectComponent ? m_pCharacterEffectComponent->GetCacheModule() : nullptr;
-}
-
-ULxCharacterEffectTransferModule* ALxBaseCharacter::GetCharacterEffectTransferComponent() const
-{
-	return m_pCharacterEffectComponent ? m_pCharacterEffectComponent->GetTransferModule() : nullptr;
-}
-
-ULxSkillCastModule* ALxBaseCharacter::GetSkillCastComponent() const
-{
-	return m_pCharacterCombatComponent ? m_pCharacterCombatComponent->GetSkillCastModule() : nullptr;
-}
-
-ULxCharacterCloseCombatModule* ALxBaseCharacter::GetCharacterCloseCombatComponent() const
-{
-	return m_pCharacterCombatComponent ? m_pCharacterCombatComponent->GetCloseCombatModule() : nullptr;
-}
-
 FGameplayTag ALxBaseCharacter::GetCharacterIDTag() const
 {
 	// 原生标签可能晚于角色类默认对象完成注册，因此未配置时在运行期返回已注册的默认角色标签。
 	return CharacterIDTag.IsValid() ? CharacterIDTag : LxTag_CharacterID_DefaultCharacter.GetTag();
+}
+
+bool ALxBaseCharacter::HasCharacterFeature(ELxCharacterFeature Feature) const
+{
+	return IsValid(DataTransactionComponent) && DataTransactionComponent->HasFeature(Feature);
 }
 
 void ALxBaseCharacter::InitialCharacterInformation()
@@ -167,73 +98,34 @@ void ALxBaseCharacter::InitialCharacterInformation()
 	}
 
 	InitializeCharacterNamingText();
-	if (m_pCharacterAnimationProcessComponent)
-	{
-		m_pCharacterAnimationProcessComponent->BaseComponentInitialize();
-	}
-
-	// 动画处理组件先绑定行为事件，避免行为组件初始化时发送的首个基础运动信号丢失。
-	if (m_pCharacterLocomotionComponent)
-	{
-		m_pCharacterLocomotionComponent->BaseComponentInitialize();
-	}
-
-	if (m_pCharacterContentComponent)
-	{
-		m_pCharacterContentComponent->BaseComponentInitialize();
-	}
-
-	if (m_pCharacterAttributeComponent)
-	{
-		m_pCharacterAttributeComponent->BaseComponentInitialize();
-	}
-
-	if (m_pCharacterEffectComponent)
-	{
-		m_pCharacterEffectComponent->BaseComponentInitialize();
-	}
-
-	if (m_pCharacterDataTransferComponent)
-	{
-		m_pCharacterDataTransferComponent->BaseComponentInitialize();
-		ApplyDefaultEntryConfig();
-		if (m_pCharacterAttributeComponent) m_pCharacterAttributeComponent->ApplyCharacterBaseEntryStates();
-	}
-
-	if (m_pCharacterTestComponent)
-	{
-		m_pCharacterTestComponent->BaseComponentInitialize();
-	}
-
-	if (m_pCharacterCombatComponent)
-	{
-		m_pCharacterCombatComponent->BaseComponentInitialize();
-	}
-	IsInitialized  = true;
+	// 所有新模块的初始化可重复调用，兼容先于 BeginPlay 创建角色档案的场景。
+	DataManagementComponent->BaseComponentInitialize();
+	ItemManagementComponent->BaseComponentInitialize();
+	if (auto* Control = FindComponentByClass<ULxCharacterMovementControlComponent>())
+		Control->BaseComponentInitialize();
+	if (auto* Movement = FindComponentByClass<ULxCharacterMovementManagementComponent>())
+		Movement->BaseComponentInitialize();
+	CombatManagementComponent->BaseComponentInitialize();
+	ApplyDefaultEntryConfig();
+	IsInitialized = true;
 }
 
 void ALxBaseCharacter::ApplyDefaultEntryConfig()
 {
-	if (!HasAuthority() || m_pCharacterDataTransferComponent == nullptr || DefaultEntryConfig.IsEmpty())
+	if (!HasAuthority() || !DataTransactionComponent || DefaultEntryConfig.IsEmpty()) return;
+	FLxEffectPackage Package;
+	Package.SourceContext.SourceType = ELxEffectPackageSource::CharacterDefault;
+	Package.SourceContext.SourceName = TEXT("CharacterDefault");
+	Package.TargetActor = this;
+	Package.ApplyPolicy = ELxEffectPackageApplyPolicy::ReplaceSameSource;
+	for (const auto& Quote : DefaultEntryConfig)
 	{
-		return;
+		auto* Entry = ULxEntryObjectBase::CreateEnterObject(DataTransactionComponent, Quote);
+		if (Entry && Entry->GetEntryBase()) Entry->AppendEffectsToPackage(Package, 1.00f);
 	}
-
-	FLxCharacterEntryPackage DefaultEntryPackage;
-	DefaultEntryPackage.EntrySource = ELxCharacterEntrySource::CharacterDefault;
-	DefaultEntryPackage.EntryList.Reserve(DefaultEntryConfig.Num());
-
-	for (const FLxEntryQuote& EntryQuote : DefaultEntryConfig)
-	{
-		if (ULxEntryObjectBase* EntryObject = ULxEntryObjectBase::CreateEnterObject(m_pCharacterDataTransferComponent, EntryQuote))
-		{
-			DefaultEntryPackage.EntryList.Add(EntryObject);
-		}
-	}
-
-	m_pCharacterDataTransferComponent->ReceiveEntryPackage(DefaultEntryPackage);
+	Package.DamageEffects.Reset();
+	DataTransactionComponent->ApplyEffectPackage(Package);
 }
-
 
 void ALxBaseCharacter::InitializeCharacterNamingText()
 {
@@ -279,7 +171,7 @@ void ALxBaseCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 
 bool ALxBaseCharacter::IsInvulnerable() const
 {
-	const auto* Attributes = GetCharacterAttributeComponent();
+	const auto* Attributes = DataTransactionComponent.Get();
 	return Attributes && Attributes->HasStateTag(LxTag_CharacterState_Combat_Invulnerable);
 }
 
@@ -312,10 +204,46 @@ void ALxBaseCharacter::ApplySceneNpcDormancy()
 	if (bSceneNpcDormant)
 	{
 		bSceneNpcWasTicking = IsActorTickEnabled();
-		bSceneNpcMeshWasTicking = GetMesh()->IsComponentTickEnabled();
+		SetActorTickEnabled(false);
+		if (HasAuthority()) GetCharacterMovement()->StopMovementImmediately();
+		TInlineComponentArray<UActorComponent*> Components(this);
+		for (UActorComponent* Component : Components)
+		{
+			if (auto* Invoker = Cast<UNavigationInvokerComponent>(Component))
+			{
+				if (Invoker->IsActive())
+				{
+					DormantInvokers.Add(Invoker);
+					Invoker->Deactivate();
+				}
+				continue;
+			}
+			auto* MeshComponent = Cast<USkeletalMeshComponent>(Component);
+			if (MeshComponent && !MeshComponent->bPauseAnims)
+			{
+				DormantAnimations.Add(MeshComponent);
+				MeshComponent->bPauseAnims = true;
+			}
+			if (Component->IsComponentTickEnabled() && (MeshComponent || Component == GetCharacterMovement() ||
+				Component->IsA<ULxCharacterMovementControlComponent>() || Component->IsA<ULxCharacterMovementManagementComponent>() || Component == NpcNameplate))
+			{
+				DormantTicks.Add(Component);
+				Component->SetComponentTickEnabled(false);
+			}
+		}
+		return;
 	}
-	SetActorTickEnabled(!bSceneNpcDormant && bSceneNpcWasTicking);
-	GetMesh()->SetComponentTickEnabled(!bSceneNpcDormant && bSceneNpcMeshWasTicking);
+
+	for (const auto& Entry : DormantInvokers)
+		if (auto* Invoker = Entry.Get()) Invoker->Activate();
+	for (const auto& Entry : DormantAnimations)
+		if (auto* MeshComponent = Entry.Get()) MeshComponent->bPauseAnims = false;
+	for (const auto& Entry : DormantTicks)
+		if (auto* Component = Entry.Get()) Component->SetComponentTickEnabled(true);
+	DormantInvokers.Reset();
+	DormantAnimations.Reset();
+	DormantTicks.Reset();
+	SetActorTickEnabled(bSceneNpcWasTicking);
 }
 
 void ALxBaseCharacter::SetCharacterState(const ELxCharacterState InState)
@@ -364,6 +292,11 @@ void ALxBaseCharacter::BeginPlay()
 	InitialCharacterInformation();
 	InitializeNpcNameplate();
 	ApplySceneNpcDormancy();
+	if (HasAuthority())
+	{
+		if (auto* Npc = Cast<ALxAICharacter>(this); Npc && Npc->UsesNpcBehaviorTree())
+			if (auto* Crowd = GetWorld()->GetSubsystem<ULxNpcPathSubsystem>()) Crowd->RegisterNpc(*Npc);
+	}
 }
 
 void ALxBaseCharacter::InitializeNpcNameplate()

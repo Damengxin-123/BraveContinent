@@ -181,6 +181,18 @@ struct LXARPG_API FLxDamageEffect
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "效果|伤害", DisplayName = "伤害数值")
 	float DamageValue = 0.f;
 
+	/** 当前伤害忽略的护甲比例，默认沿用原有减伤。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="效果|伤害", meta=(DisplayName="护甲穿透比例", ClampMin="0.00", ClampMax="1.00"))
+	float ArmorPenetration = 0.00f;
+
+	/** 计算减伤后直接结算给生命值的伤害比例。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="效果|伤害", meta=(DisplayName="护盾穿透比例", ClampMin="0.00", ClampMax="1.00"))
+	float ShieldPenetration = 0.00f;
+
+	/** 护盾承受这部分伤害时额外消耗的比例，生命结算仍使用原伤害。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="效果|伤害", meta=(DisplayName="护盾伤害倍率", ClampMin="1.00"))
+	float ShieldDamageMultiplier = 1.00f;
+
 	/** 伤害元素或其他分类标签。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "效果|伤害", DisplayName = "伤害标签")
 	FGameplayTagContainer DamageTags;

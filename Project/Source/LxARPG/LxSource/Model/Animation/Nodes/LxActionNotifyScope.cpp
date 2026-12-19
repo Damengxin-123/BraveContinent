@@ -34,11 +34,16 @@ void FLxActionAnimInstanceProxy::PostUpdate(UAnimInstance* Instance) const
 		// 只收集，等待姿势刷新完成后再向游戏逻辑发送，避免通知回调重入动画更新。
 		for (const FAnimNotifyEventReference& Event : Instance->NotifyQueue.AnimNotifies)
 			ActionInstance->CollectAnimationNotify(Event);
+		++ActionInstance->EvaluationSerial;
+		ActionInstance->PlayingPosition = 0.00f;
 		ActionInstance->PlayingActionId.Invalidate();
 		for (FLxAnimNode_ActionPlayer* Player : UpdatedPlayers)
 		{
 			if (Player->bAttackChannel && Player->IsMatched())
+			{
 				ActionInstance->PlayingActionId = ActionInstance->CurrentActionAnimationSignal.CastId;
+				ActionInstance->PlayingPosition = Player->PlaybackProgress(Instance);
+			}
 			FLxCharacterAnimationEvent EndEvent;
 			if (Player->CollectPlaybackEnd(Instance, EndEvent)) ActionInstance->CollectPlaybackEvent(EndEvent);
 		}

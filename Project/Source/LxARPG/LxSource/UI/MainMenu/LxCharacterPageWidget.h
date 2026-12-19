@@ -1,12 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxCharacterPageWidget.generated.h"
 
 /** 单个角色分页标记的逻辑基类，菱形图案、尺寸和间距由蓝图子类提供。 */
 UCLASS(BlueprintType, Blueprintable, DisplayName="角色分页标记")
-class LXARPG_API ULxCharacterPageWidget : public UUserWidget
+class LXARPG_API ULxCharacterPageWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
 

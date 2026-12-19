@@ -1,5 +1,15 @@
 #include "LxHouseControl.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxGardenBed.h"
+#include "Engine/GameViewportClient.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Text/STextBlock.h"
+#include "LxSource/Model/PlayerControl/Logic/LxPlayerInteractionModule.h"
+#include "LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
+#include "LxSource/Model/Item/DataType/ItemBase/LxItemBase.h"
 #include "LxHouseRaid.h"
 #include "LxSource/Model/Interaction/Logic/LxInteractableComponent.h"
 #include "LxSource/Model/Chat/Logic/LxPlayerChatComponent.h"
@@ -17,8 +27,6 @@
 #include "Materials/MaterialInterface.h"
 #include "LxSource/Player/Controllers/LxPlayerController.h"
 #include "LxSource/Player/Characters/LxPlayerCharacter.h"
-#include "LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
-#include "LxSource/Model/Item/Logic/LxCharacterBackpackComponent.h"
 #include "LxSource/Model/Item/Logic/LxSafeItemOperations.h"
 #include "LxSource/Systems/LAN/LxLANPlayerComponent.h"
 #include "LxSource/Systems/LxLocalPlayerSubsystem.h"
@@ -35,8 +43,8 @@ UClass* HouseClass()
 ALxPlayerCharacter* Builder(ALxPlayerController* PC)
 {
     auto* P=PC?Cast<ALxPlayerCharacter>(PC->GetPawn()):nullptr;
-    return P&&PC->GetSessionCharacterIndex().IsValid()&&P->GetCharacterAttributeComponent()&&
-        P->GetCharacterAttributeComponent()->IsCharacterAlive()?P:nullptr;
+    return P&&PC->GetSessionCharacterIndex().IsValid()&&P->FindComponentByClass<ULxCharacterDataTransactionComponent>()&&
+        P->FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive()?P:nullptr;
 }
 /** 地面起伏控制在地基厚度以内，检查建筑空间和相邻地界。 */
 FString Site(UWorld* W,APawn* Pawn,FVector Center,int Step)
@@ -91,12 +99,19 @@ void ULxHouseControl::TickComponent(float Delta,ELevelTick Tick,FActorComponentT
             UE_LOG(LogTemp,Error,TEXT("住宅存档恢复失败，已暂停建造"));
     }
     if(!PC->IsLocalController()) return;
+    if(SeedPanel && (!Builder(PC) || PC->WasInputKeyJustPressed(EKeys::Escape))) CloseSeeds();
+    if(SeedPanel && SelectedSeed && !FindSeed(SelectedSeed))
+    {
+        SelectedSeed=0;
+        if(auto* P=Builder(PC)) if(auto* Module=P->FindComponentByClass<ULxCharacterDataTransactionComponent>()) Module->RefreshInteractionOptions();
+    }
     if(Panel&&!Builder(PC)) Panel->Close();
     if(!Panel&&PC->WasInputKeyJustPressed(EKeys::B)) Open(false);
 }
 
 void ULxHouseControl::EndPlay(EEndPlayReason::Type Reason)
 {
+    CloseSeeds();
     if(Panel) Panel->Close();
     Super::EndPlay(Reason);
 }
@@ -106,6 +121,7 @@ void ULxHouseControl::Open(bool Claim)
     auto* PC=CastChecked<ALxPlayerController>(GetOwner());
     if(!PC->IsLocalController()||Panel||!PC->GetPawn()) return;
     if(!Builder(PC)){PC->ClientMessage(TEXT("请先进入已保存的角色"));return;}
+    CloseSeeds();
     auto* H=Home();
     if(!H&&!Claim){PC->ClientMessage(TEXT("请靠近住宅，或向商人购买地契并右键使用"));return;}
     if(H&&FVector::Dist(H->GetActorLocation()+FVector(800,800,0),PC->GetPawn()->GetActorLocation())>2200)
@@ -119,6 +135,67 @@ void ULxHouseControl::Open(bool Claim)
     Panel->AddToViewport(1500);
     PC->SetShowMouseCursor(true);
     PC->SetInputMode(FInputModeUIOnly().SetWidgetToFocus(Panel->TakeWidget()));
+}
+
+ULxItemBase* ULxHouseControl::FindSeed(int32 Crop) const
+{
+    auto* P=Cast<ALxPlayerCharacter>(CastChecked<ALxPlayerController>(GetOwner())->GetPawn());
+    auto* Bag=P?P->FindComponentByClass<ULxCharacterDataTransactionComponent>():nullptr;
+    if(!Bag || (Crop!=1 && Crop!=2)) return nullptr;
+    const FName Tag(Crop==1?TEXT("物品.材料.小麦种子"):TEXT("物品.材料.胡萝卜种子"));
+    for(const auto& Slot : Bag->GetAllItems())
+        if(auto* Item=Slot?Slot->GetItem():nullptr)
+            if(Item->ItemIDTag().GetTagName()==Tag) return Item;
+    return nullptr;
+}
+
+void ULxHouseControl::CloseSeeds()
+{
+    if(!SeedPanel) return;
+    auto* PC=CastChecked<ALxPlayerController>(GetOwner());
+    if(auto* View=GetWorld()->GetGameViewport()) View->RemoveViewportWidgetContent(SeedPanel.ToSharedRef());
+    SeedPanel.Reset();
+    SelectedSeed=0;
+    PC->SetShowMouseCursor(SeedHadCursor);
+    PC->SetInputMode(FInputModeGameOnly());
+    if(auto* P=Cast<ALxPlayerCharacter>(PC->GetPawn()))
+        if(auto* Module=P->FindComponentByClass<ULxCharacterDataTransactionComponent>()) Module->RefreshInteractionOptions();
+}
+
+void ULxHouseControl::OpenSeeds()
+{
+    auto* PC=CastChecked<ALxPlayerController>(GetOwner());
+    auto* View=GetWorld()->GetGameViewport();
+    if(SeedPanel || !PC->IsLocalController() || !View) return;
+    auto List=SNew(SVerticalBox);
+    List->AddSlot().AutoHeight().Padding(4)[SNew(STextBlock).Text(FText::FromString(TEXT("播种 · 我的种子")))];
+    for(int32 Crop=1; Crop<=2; ++Crop)
+    {
+        List->AddSlot().AutoHeight().Padding(4)[SNew(SButton).IsFocusable(false)
+            .Visibility_Lambda([this,Crop]{return FindSeed(Crop)?EVisibility::Visible:EVisibility::Collapsed;})
+            .Text(FText::FromString(Crop==1?TEXT("小麦种子"):TEXT("胡萝卜种子")))
+            .OnClicked_Lambda([this,PC,Crop]{
+                if(FindSeed(Crop)) SelectedSeed=Crop;
+                if(auto* P=Builder(PC)) if(auto* M=P->FindComponentByClass<ULxCharacterDataTransactionComponent>()) M->RefreshInteractionOptions();
+                return FReply::Handled();})];
+    }
+    List->AddSlot().AutoHeight().Padding(4)[SNew(SButton).IsFocusable(false).Text(FText::FromString(TEXT("结束播种")))
+        .OnClicked_Lambda([this]{CloseSeeds();return FReply::Handled();})];
+    SeedPanel=SNew(SBox).Visibility(EVisibility::SelfHitTestInvisible).HAlign(HAlign_Left).VAlign(VAlign_Center).Padding(22)
+        [SNew(SBorder).Padding(12).BorderBackgroundColor(FLinearColor(.019f,.069f,.11f,.96f))
+        [SNew(SHorizontalBox)+SHorizontalBox::Slot().AutoWidth()[List]
+        +SHorizontalBox::Slot().AutoWidth().Padding(16,4)[SNew(STextBlock).WrapTextAt(200).Text_Lambda([this]{
+            auto* Item=FindSeed(SelectedSeed);
+            if(!Item) return FText::FromString(FindSeed(1)||FindSeed(2)?TEXT("选择种子后，靠近空地按 F 播种。"):TEXT("背包里没有种子，可向商人购买。"));
+            FLxGardenState State; State.Crop=SelectedSeed;
+            return FText::FromString(FString::Printf(TEXT("%s\n稀有度　%s\n浇水后 %.2f 秒成熟\n%s"),
+                *Item->ItemDisplayName().ToString(),*StaticEnum<ELxItemRarityType>()->GetDisplayNameTextByValue(int64(Item->ItemRarity())).ToString(),
+                double(State.Duration()),*Item->ItemDisplayDescription().ToString()));
+        })]]];
+    SeedHadCursor=PC->bShowMouseCursor;
+    View->AddViewportWidgetContent(SeedPanel.ToSharedRef(),1400);
+    PC->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
+    PC->SetShowMouseCursor(true);
 }
 
 void ULxHouseControl::ClientResult_Implementation(const FString& Message)
@@ -135,7 +212,7 @@ void ULxHouseControl::ServerClaim_Implementation(FVector Center)
     double Now=GetWorld()->GetTimeSeconds();
     if(Now<NextRequest) return ClientResult(TEXT("请稍后重试"));
     NextRequest=Now+.50;
-    auto* Bag=P->GetCharacterBackpackComponent();
+    auto* Bag=P->FindComponentByClass<ULxCharacterDataTransactionComponent>();
     auto Tag=FGameplayTag::RequestGameplayTag(TEXT("物品.消耗品.地契"));
     if(!Bag||LxSafeItemOperations::IsContainerBusy(Bag)||!Bag->CheckHaveItemList({FLxItemQuote(Tag,1)}))
         return ClientResult(TEXT("背包没有可用地契"));
@@ -178,7 +255,7 @@ void ULxHouseControl::ServerGarden_Implementation(ALxGardenBed* Bed,int32 Action
     if(Now<NextRequest) return ClientHouseNotice(TEXT("请稍后重试"));
     NextRequest=Now+.20;
     const int32 Before=H->Revision;
-    FString Message=H->Tend(Bed,Action,Revision,P->GetCharacterBackpackComponent());
+    FString Message=H->Tend(Bed,Action,Revision,P->FindComponentByClass<ULxCharacterDataTransactionComponent>());
     if(H->Revision!=Before&&Action!=3)
         if(auto* LAN=PC->FindComponentByClass<ULxLANPlayerComponent>()) LAN->ScheduleHouseSnapshot();
     ClientHouseNotice(Message);

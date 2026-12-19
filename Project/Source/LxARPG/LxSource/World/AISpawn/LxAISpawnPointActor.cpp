@@ -1,10 +1,12 @@
 #include "LxAISpawnPointActor.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxARPG/LxSource/Systems/WorldInfo/LxWorldInfoManager.h"
 #include "LxSource/World/InteractionObjects/LxChestInteractionActor.h"
 #include "LxSource/World/InteractionObjects/LxInteractiveUnitComponent.h"
 #include "LxSource/Systems/LxGameInstanceSubsystem.h"
 #include "LxSource/Systems/SaveSystem/LxSaveManager.h"
 #include "LxSource/Model/Interaction/Logic/LxTreasureChestInteractionComponent.h"
-#include "LxAISpawnQueueSubsystem.h"
+#include "LxARPG/LxSource/World/Spawn/LxActorSpawnQueueSubsystem.h"
 #include "LxFieldEncounter.h"
 #include "LxARPG/LxSource/UI/Minimap/LxMinimapSubsystem.h"
 #include "LxSource/World/AINavigation/LxAIPointActor.h"
@@ -16,20 +18,25 @@
 #include "Components/TextRenderComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Controller.h"
+#include "LxSource/Player/Controllers/LxAIController.h"
 #include "Kismet/GameplayStatics.h"
 #include "NavigationSystem.h"
-#include "TimerManager.h"
+#include "LxSource/Systems/WorldInfo/LxWorldScheduler.h"
 #include "Misc/ScopeExit.h"
 #include "LxARPG/LxSource/Systems/GameMode/LxARPGGameMode.h"
 #include "LxARPG/LxSource/Systems/MainMenu/LxMainMenuSubsystem.h"
 #include "Engine/GameInstance.h"
-#include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
 #include "LxARPG/LxSource/Player/Characters/LxAICharacter.h"
+#include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
+#include "GameFramework/PlayerController.h"
 #include "LxARPG/LxSource/Systems/SaveSystem/LxAISpawnPointSaveComponent.h"
 #include "LxARPG/LxSource/Systems/SaveSystem/LxAISpawnPointSaveData.h"
 
 namespace LxAISpawnPrivate
 {
+	/** 手动标记的测试营地沿用面板数量，并允许在编辑器中直接预览。 */
+	const FName TestCampTag(TEXT("测试刷怪点"));
+
 	/** 限制单点总数，避免错误配置或损坏存档引起无界创建。 */
 	constexpr int32 MaximumPopulation = 4096;
 	/** 每只怪物在碰撞阻挡时有限次重新选点。 */
@@ -125,7 +132,7 @@ void ALxAISpawnPointActor::BeginPlay()
 		if (auto* Map = GetWorld()->GetSubsystem<ULxMinimapSubsystem>())
 			Map->SetFieldTitle(SpawnPointId.GetTagName(), CenterMeters, Field.GetRegionTitle());
 		// 只调整新补充的群体，旧档已经记录的活怪及首领倒计时照常恢复。
-		if (!BossTree)
+		if (!BossTree && !ActorHasTag(LxAISpawnPrivate::TestCampTag))
 		{
 			BaseMonsterCount = FMath::Min(BaseMonsterCount, Field.Tier == 1 ? 3 : 4);
 			CheckIntervalSeconds = FMath::Min(CheckIntervalSeconds, 180.00f);
@@ -143,7 +150,17 @@ void ALxAISpawnPointActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	if (auto* Map = GetWorld()->GetSubsystem<ULxMinimapSubsystem>())
 		Map->SetFieldTitle(SpawnPointId.GetTagName(), FVector::ZeroVector, FText::GetEmpty());
-	GetWorldTimerManager().ClearTimer(PopulationTimer);
+	if (auto* Scheduler = GetWorld()->GetSubsystem<ULxWorldScheduler>())
+	{
+		Scheduler->Cancel(PopulationTimer);
+		Scheduler->Cancel(DecisionJob);
+		Scheduler->Regions().Forget(HeatWatch);
+	}
+	HeatWatch = DecisionJob = PopulationTimer = 0;
+	NextIdleDecision = 0.00;
+	DecisionPeriod = 0.00;
+	IdlePeriod = 0.10;
+	DecisionMembers.Reset();
 	if (SaveComponent)
 	{
 		SaveComponent->CacheSaveData();
@@ -173,7 +190,7 @@ bool ALxAISpawnPointActor::IsLivingMember(const ALxAICharacter* Character) const
 	{
 		return false;
 	}
-	const ULxCharacterAttributeComponent* Attributes = Character->GetCharacterAttributeComponent();
+	const ULxCharacterDataTransactionComponent* Attributes = Character->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	return !Attributes || Attributes->IsCharacterAlive();
 }
 
@@ -220,11 +237,89 @@ int32 ALxAISpawnPointActor::SelectMonsterTypeIndex(const TArray<FLxAISpawnMonste
 	return LastEligible;
 }
 
+void ALxAISpawnPointActor::TrackDecision(ALxAIController* Controller, bool bActive)
+{
+	auto* Queue = GetWorld() ? GetWorld()->GetSubsystem<ULxWorldScheduler>() : nullptr;
+	if (!Queue) return;
+	if (bActive) DecisionMembers.Add(Controller);
+	else DecisionMembers.Remove(Controller);
+	if (DecisionMembers.IsEmpty())
+	{
+		Queue->Cancel(DecisionJob);
+		Queue->Regions().Forget(HeatWatch);
+		DecisionJob = HeatWatch = 0;
+		NextIdleDecision = 0.00;
+		DecisionPeriod = 0.00;
+		IdlePeriod = ULxWorldScheduler::Slice;
+		return;
+	}
+	if (!bActive) return;
+	if (!HeatWatch)
+		HeatWatch = Queue->Regions().Watch(this, GetWorldCenter(), GetRangeRadiusCentimeters() / 100.00,
+			FLxHeatChanged::CreateUObject(this, &ThisClass::OnHeatChanged));
+	SetDecisionPeriod(ULxWorldScheduler::Slice);
+}
+
+void ALxAISpawnPointActor::SetDecisionPeriod(double Seconds)
+{
+	if (DecisionMembers.IsEmpty() || Seconds == DecisionPeriod) return;
+	auto* Queue = GetWorld()->GetSubsystem<ULxWorldScheduler>();
+	if (!Queue) return;
+	if (DecisionJob) Queue->Change(DecisionJob, Seconds);
+	else DecisionJob = Queue->Add(this, FSimpleDelegate::CreateUObject(this, &ThisClass::DispatchDecisions),
+		Seconds, ELxWork::Critical);
+	DecisionPeriod = Seconds;
+}
+
+void ALxAISpawnPointActor::OnHeatChanged(ELxHeat Heat)
+{
+	NextIdleDecision = 0.00;
+	switch (Heat)
+	{
+	case ELxHeat::Near: IdlePeriod = ULxWorldScheduler::Slice; break;
+	case ELxHeat::Normal: IdlePeriod = 0.50; break;
+	case ELxHeat::Far: IdlePeriod = 2.00; break;
+	case ELxHeat::Sleeping: IdlePeriod = 0.00; break;
+	}
+	// 升频立即排期；降频由下一轮检查所有成员，避免中断营地外的追击。
+	if (IdlePeriod > 0.00 && (DecisionPeriod == 0.00 || DecisionPeriod > IdlePeriod))
+		SetDecisionPeriod(IdlePeriod);
+}
+
+void ALxAISpawnPointActor::DispatchDecisions()
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	// 同频时跟随组时钟；升频后仍按原相位检查空闲成员，避免帧长抖动造成跳轮。
+	const bool bCheckIdle = IdlePeriod > 0.00 && (DecisionPeriod >= IdlePeriod || Now + UE_KINDA_SMALL_NUMBER >= NextIdleDecision);
+	if (bCheckIdle)
+	{
+		if (NextIdleDecision <= 0.00 || DecisionPeriod >= IdlePeriod) NextIdleDecision = Now + IdlePeriod;
+		else NextIdleDecision += IdlePeriod * (1.00 + FMath::FloorToDouble(FMath::Max(0.00, Now - NextIdleDecision) / IdlePeriod));
+	}
+	const auto Batch = DecisionMembers.Array();
+	bool bUrgent = false;
+	for (auto Weak : Batch)
+	{
+		ALxAIController* AI = Weak.Get();
+		if (!AI || AI->DecisionPoint.Get() != this)
+		{
+			DecisionMembers.Remove(Weak);
+			continue;
+		}
+		const bool bFast = AI->NeedsFastDecision();
+		bUrgent |= bFast;
+		if (bFast || bCheckIdle) AI->DispatchDecision(bFast);
+	}
+	if (DecisionMembers.IsEmpty()) TrackDecision(nullptr, false);
+	else SetDecisionPeriod(bUrgent ? ULxWorldScheduler::Slice : IdlePeriod);
+}
+
 void ALxAISpawnPointActor::ScheduleNextCheck()
 {
 	if (!HasAuthority() || IsActorBeingDestroyed() || (!HasActorBegunPlay() && !IsActorBeginningPlay())) return;
 	// 存档恢复受阻时按一秒重试，不必等待普通补怪的完整间隔。
-	const float Delay = BossTree || !bPopulationReady || !PendingPopulation.IsEmpty() || !CanSpawnNewMonsters() ? 1.00f
+	const bool bTestPreview = ActorHasTag(LxAISpawnPrivate::TestCampTag) && IsBossPreviewWithoutSave();
+	const float Delay = BossTree || (!bPopulationReady && !bTestPreview) || !PendingPopulation.IsEmpty() || !CanSpawnNewMonsters() ? 1.00f
 		: PendingNewMonsters > 0 ? 5.00f
 		: FMath::IsFinite(CheckIntervalSeconds) ? FMath::Max(0.1f, CheckIntervalSeconds) : 600.00f;
 	if (bManagedBySceneSpawner)
@@ -232,7 +327,9 @@ void ALxAISpawnPointActor::ScheduleNextCheck()
 		NextScenePopulationCheckTime = GetWorld()->GetTimeSeconds() + Delay;
 		return;
 	}
-	GetWorldTimerManager().SetTimer(PopulationTimer, this, &ThisClass::CheckPopulation, Delay, false);
+	auto* Scheduler = GetWorld()->GetSubsystem<ULxWorldScheduler>();
+	Scheduler->Cancel(PopulationTimer);
+	PopulationTimer = Scheduler->Add(this, FSimpleDelegate::CreateUObject(this, &ThisClass::CheckPopulation), Delay, ELxWork::Scene, false);
 }
 
 void ALxAISpawnPointActor::UpdateSceneSpawnPermission(bool bAllowed)
@@ -252,18 +349,28 @@ void ALxAISpawnPointActor::UpdateSceneSpawnPermission(bool bAllowed)
 
 void ALxAISpawnPointActor::QueueSpawn()
 {
-	if (!HasAuthority() || IsActorBeingDestroyed() || (!HasActorBegunPlay() && !IsActorBeginningPlay())
+	if (bSpawnQueued || !HasAuthority() || IsActorBeingDestroyed() || (!HasActorBegunPlay() && !IsActorBeginningPlay())
 		|| (bManagedBySceneSpawner && !bSceneSpawnAllowed)) return;
-	if (ULxAISpawnQueueSubsystem* Queue = GetWorld()->GetSubsystem<ULxAISpawnQueueSubsystem>())
+	if (auto* Queue = GetWorld()->GetSubsystem<ULxActorSpawnQueueSubsystem>())
 	{
-		GetWorldTimerManager().ClearTimer(PopulationTimer);
-		Queue->Enqueue(*this);
+		bSpawnQueued = Queue->Enqueue([Weak = TWeakObjectPtr<ALxAISpawnPointActor>(this)](UWorld&)
+		{
+			if (auto* Point = Weak.Get())
+			{
+				Point->bSpawnQueued = false;
+				Point->ProcessQueuedSpawn();
+			}
+		});
+		if (bSpawnQueued)
+		{
+			if (auto* Scheduler = GetWorld()->GetSubsystem<ULxWorldScheduler>()) Scheduler->Cancel(PopulationTimer);
+		}
 	}
 }
 
 bool ALxAISpawnPointActor::IsBossPreviewWithoutSave() const
 {
-	if ((!BossTree && !SpawnPointId.ToString().StartsWith(TEXT("AI.刷怪点.勇者大陆."))) || !GetWorld() || GetWorld()->WorldType != EWorldType::PIE) return false;
+	if ((!BossTree && !ActorHasTag(LxAISpawnPrivate::TestCampTag) && !SpawnPointId.ToString().StartsWith(TEXT("AI.刷怪点.勇者大陆."))) || !GetWorld() || GetWorld()->WorldType != EWorldType::PIE) return false;
 	const auto* Global = ULxGameInstanceSubsystem::GetInstance(GetWorld());
 	const auto* Manager = Global ? Global->GetSaveManager() : nullptr;
 	return Manager && Manager->IsReadOnly() && !Manager->IsSaveLoaded() && CanSpawnNewMonsters();
@@ -271,9 +378,38 @@ bool ALxAISpawnPointActor::IsBossPreviewWithoutSave() const
 
 bool ALxAISpawnPointActor::CanSpawnNewMonsters() const
 {
+	if (!HasActiveSpawnQuest()) return false;
+	if (bOnlySpawnAtNight)
+	{
+		const auto* Global = ULxGameInstanceSubsystem::GetInstance(GetWorld());
+		const auto* Time = Global ? Global->GetWorldInfoManager() : nullptr;
+		if (!Time || !Time->IsNightTime()) return false;
+	}
 	const ALxARPGGameMode* Mode = GetWorld()->GetAuthGameMode<ALxARPGGameMode>();
 	const ULxMainMenuSubsystem* Menu = GetGameInstance() ? GetGameInstance()->GetSubsystem<ULxMainMenuSubsystem>() : nullptr;
-	return !(Mode && Mode->IsShowingMainMenu()) && !(Menu && Menu->IsEnteringGame());
+	if (Menu && Menu->IsEnteringGame()) return false;
+	if (GetWorld()->WorldType == EWorldType::PIE && ActorHasTag(LxAISpawnPrivate::TestCampTag)) return true;
+	return !Mode || !Mode->IsShowingMainMenu();
+}
+
+bool ALxAISpawnPointActor::HasActiveSpawnQuest() const
+{
+	if (!ActivationQuestSeriesId.IsValid() && !ActivationQuestId.IsValid()) return true;
+	if (!ActivationQuestSeriesId.IsValid() || !ActivationQuestId.IsValid() || !GetWorld()) return false;
+
+	// 仅对配置了任务的点检查附近角色，距离在世界坐标边界由米转换为厘米。
+	constexpr double ActivationRadiusMeters = 75.00;
+	const double RadiusSquared = FMath::Square(ActivationRadiusMeters * 100.00);
+	for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APlayerController* Controller = It->Get();
+		const auto* Player = Controller ? Cast<ALxPlayerCharacter>(Controller->GetPawn()) : nullptr;
+		if (!Player || FVector::DistSquared2D(Player->GetActorLocation(), GetWorldCenter()) > RadiusSquared) continue;
+		const auto* Data = Player->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+		if (Data && Data->GetQuestState(ActivationQuestSeriesId, ActivationQuestId) == ELxQuestRuntimeState::InProgress)
+			return true;
+	}
+	return false;
 }
 
 void ALxAISpawnPointActor::CheckPopulation()
@@ -334,8 +470,19 @@ void ALxAISpawnPointActor::CheckPopulation()
 
 void ALxAISpawnPointActor::ProcessQueuedSpawn()
 {
-	if (!HasAuthority() || !HasActorBegunPlay() || IsActorBeingDestroyed() || (!bPopulationReady && !IsBossPreviewWithoutSave())
+	if (!HasAuthority() || !HasActorBegunPlay() || IsActorBeingDestroyed()
 		|| (bManagedBySceneSpawner && !bSceneSpawnAllowed)) return;
+	if (!HasActiveSpawnQuest())
+	{
+		ScheduleNextCheck();
+		return;
+	}
+	// 入队会清除检查定时器。预览切换到角色存档时，必须等存档就绪后重新入队。
+	if (!bPopulationReady && !IsBossPreviewWithoutSave())
+	{
+		ScheduleNextCheck();
+		return;
+	}
 	TGuardValue<bool> UpdatingGuard(bUpdatingPopulation, true);
 	if (!PendingPopulation.IsEmpty())
 	{

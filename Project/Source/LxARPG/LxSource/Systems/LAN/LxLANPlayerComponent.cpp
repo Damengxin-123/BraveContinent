@@ -1,5 +1,5 @@
 #include "LxLANPlayerComponent.h"
-#include "LxARPG/LxSource/World/InteractionObjects/LxRestComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxARPG/LxSource/Systems/DedicatedAccounts/LxDedicatedAccounts.h"
 
 #include "Engine/GameInstance.h"
@@ -283,7 +283,7 @@ bool ULxLANPlayerComponent::SaveDedicatedCharacter(bool bFinal, bool bDisconnect
     Entry->Record = *Record;
     Entry->Record.ShortcutSlots = UploadedRecord.ShortcutSlots;
     Entry->Record.ClearLegacyLocation();
-    const auto* Rest = Pawn->FindComponentByClass<ULxRestComponent>();
+    const auto* Rest = Pawn->FindComponentByClass<ULxCharacterDataTransactionComponent>();
     const FTransform Transform = Rest ? Rest->GetStandingTransformForSave() : Pawn->GetActorTransform();
     if (!Entry->DedicatedLocation.Capture(Transform, LxCharacterPresentation::GetLevelPath(GetWorld()))) return false;
     FString Json;

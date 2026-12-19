@@ -7,7 +7,6 @@
 
 class ALxBaseCharacter;
 class UPrimitiveComponent;
-class ULxSkillDetectionComponent;
 class ULxSkillLifeComponent;
 class ULxSkillTriggerComponent;
 

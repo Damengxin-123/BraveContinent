@@ -1,6 +1,5 @@
 #include "LxMigrationSampleCharacter.h"
-#include "LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
-#include "LxSource/Model/Animation/Logic/LxCharacterAnimationProcessComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxSource/Player/AnimInstance/LxAnimInstanceBase.h"
 #include "Components/SkeletalMeshComponent.h"
 
@@ -9,7 +8,7 @@ void ALxMigrationSampleCharacter::InitializeDefaultGameplayContent()
     Super::InitializeDefaultGameplayContent();
     if (bDefaultContentApplied) return;
     bDefaultContentApplied = true;
-    if (ULxCharacterDataTransferComponent* Data = GetCharacterDataTransferComponent())
+    if (ULxCharacterDataTransactionComponent* Data = FindComponentByClass<ULxCharacterDataTransactionComponent>())
     {
         // 主关卡用名册奖励起步，试验场仍保留整套测试物品和技能。
         if (InitialProfessions.Contains(FGameplayTag::RequestGameplayTag(TEXT("职业.战斗.测试战士"), false))
@@ -18,8 +17,8 @@ void ALxMigrationSampleCharacter::InitializeDefaultGameplayContent()
         {
             return;
         }
-        Data->AddItemListToBackpack(InitialItems);
-        Data->AddSkillItemsToSkillBackpack(InitialSkills);
+        Data->AddItemList(InitialItems);
+        Data->AddSkillItemsByTagID(InitialSkills);
         for (const FGameplayTag& Profession : InitialProfessions) Data->LearnProfession(Profession);
     }
 }
@@ -28,7 +27,7 @@ void ALxMigrationSampleCharacter::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     if (!HasAuthority() || !bEnablePlaceholderCasting || Cast<ULxAnimInstanceBase>(GetMesh()->GetAnimInstance())) return;
-    ULxCharacterAnimationProcessComponent* Animation = GetCharacterAnimationProcessComponent();
+    ULxCharacterDataTransactionComponent* Animation = FindComponentByClass<ULxCharacterDataTransactionComponent>();
     if (!Animation) return;
     const FLxCharacterAnimationSignal Signal = Animation->GetCurrentActionAnimationSignal();
     if (PlaceholderCastID != Signal.CastId)
@@ -45,11 +44,11 @@ void ALxMigrationSampleCharacter::Tick(float DeltaSeconds)
     {
         bPlaceholderReleased = true;
         Event.NotifyName = FLxCharacterAnimationEvent::ReleaseName();
-        Animation->OnAnimationEvent.Broadcast(Event);
+        Animation->NotifyAnimationEvent(Event);
     }
     if (PlaceholderElapsedSeconds >= 0.45f && !Signal.bHoldPose && Animation->GetCurrentActionAnimationSignal().CastId == PlaceholderCastID)
     {
         Event.NotifyName = FLxCharacterAnimationEvent::FinishName();
-        Animation->OnAnimationEvent.Broadcast(Event);
+        Animation->NotifyAnimationEvent(Event);
     }
 }

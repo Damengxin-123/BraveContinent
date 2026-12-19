@@ -4,6 +4,7 @@
 #include "LxSource/Model/Interaction/Logic/LxTriggerMechanismInteractionComponent.h"
 #include "LxHingedWindow.generated.h"
 
+class UStaticMeshComponent;
 class ULxInteractableComponent;
 class ULxMechanismOperationComponent;
 
@@ -15,6 +16,10 @@ class LXARPG_API ALxHingedWindow : public AActor
 public:
     /** 初始化窗框、窗扇、交互和转轴。 */
     ALxHingedWindow();
+    /** 原独立门窗与建筑组件共用的扇面距离判定。 */
+    static bool IsLeafInReach(const UStaticMeshComponent* Leaf, const FVector& Position);
+    /** 按活动扇当前朝向和缩放，核对角色中心到扇面的距离。 */
+    bool IsWithinLeafRange(const FVector& Position) const;
 protected:
     /** 在组件启动前载入交互树，避开模块注册阶段。 */
     virtual void PostInitializeComponents() override;
@@ -29,6 +34,8 @@ private:
     UPROPERTY() TObjectPtr<ULxInteractableComponent> Interaction;
     /** 窗扇的活动铰链。 */
     UPROPERTY() TObjectPtr<USceneComponent> Hinge;
+    /** 保留各实例的窗扇网格和相对铰链的偏移，供关卡重载与运行时复制。 */
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> WindowLeaf;
     /** 复用的旋转动画组件。 */
     UPROPERTY() TObjectPtr<ULxMechanismOperationComponent> Operation;
 };

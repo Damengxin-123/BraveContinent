@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFilter
 
 from highland_colors import fade
 
@@ -16,10 +16,13 @@ X0, Y0, DX, DY = -10112.00, -1536.00, 25600.00, 32000.00
 N = 4096
 
 
-def texture():
+def texture(heights=None, zones=None, riverbanks=None, destination=None):
     """按脊谷、坡度和海拔绘制山地。沿用旧地形的海水深度编码。"""
-    heights = np.load(OUT/"height.npy")
-    zones = Image.open(OUT/"biome.png").split()
+    repaint = heights is not None
+    if heights is None:
+        heights = np.load(OUT/"height.npy")
+    if zones is None:
+        zones = Image.open(OUT/"biome.png").split()
     assert heights.shape == (3201,2561) and zones[0].size == (2561,3201)
     rng = np.random.default_rng(9740)
     src = (0.5,0.5,2560.5,3200.5)
@@ -34,6 +37,7 @@ def texture():
         patches.append(Image.fromarray(pix).resize((N,N),Image.Resampling.BICUBIC))
     vein_source = np.asarray(patches[2])
     out = Image.new("RGB", (N,N))
+    layers = Image.new("RGBA", (N,N)) if repaint else None
     for top in range(0,N,128):
         # 为梯度和曲率保留邻行，分段计算不产生色缝。
         low, hi = max(top-3,0),min(top+131,N)
@@ -91,6 +95,22 @@ def texture():
         scoured = grade + 0.14*macro + 0.06*lens + 0.18*striae - 0.56*valley + 0.09*crack
         melt = 0.92*fade(scoured,0.65,1.10)
         snow *= 1-melt
+        if repaint:
+            # 河床与贴水岸坡铺湿砾，近水缓坡从湿土渐变到草地。
+            bank = np.asarray(riverbanks.crop(area), dtype="f")/255
+            gravel = fade(bank,.18,.78)
+            green_bank = fade(bank,.025,.28)*(1-gravel)*(1-sand*.72)*(1-fade(altitude,600,850))
+            tint(green_bank*.50,(91,142,94))
+            tint(gravel*.83,(115,129,117))
+            snow *= 1-gravel*.85
+            # 减弱历史沙区在高坡上的残留，只让平缓、低海拔的干地和海岸出沙。
+            earth = np.maximum.reduce((sand*(1-fade(grade,.25,.65)), beach, gravel))
+            soil_weight = earth*(1-snow)
+            stone_weight = (1-snow-soil_weight)*exposed
+            grass_weight = np.maximum(0,1-snow-soil_weight-stone_weight)
+            weights = np.stack((grass_weight,stone_weight,snow,soil_weight),axis=-1)
+            pixels = np.rint(np.clip(weights,0,1)*255).astype(np.uint8)
+            layers.paste(Image.fromarray(pixels[top-low:top-low+128]),(0,top))
         tint(snow,(224,236,248))
         tint(snow*fade(gx*up+0.55*valley,-0.35,0.81)*0.32,(170,202,227))
         variation = macro*4 + lens*2 + tuft*5 + chip*4
@@ -98,8 +118,64 @@ def texture():
         colors += (variation*(1-snow*0.78))[...,None]
         native = np.clip(colors[top-low:top-low+128],0,255).astype("uint8")
         out.paste(Image.fromarray(native),(0,top))
-    out.putalpha(alpha)
-    out.save(OUT/"continent.png")
+    if repaint:
+        destination = destination or OUT
+        out.save(destination/"地貌底色.png")
+        layers.save(destination/"地表分层.png")
+    else:
+        out.putalpha(alpha)
+        out.save(OUT/"continent.png")
+
+
+def repaint_surface():
+    """按主地图已核验的最终高度和河面网格生成地表专用底色及分层纹理。"""
+    from widen import biome_weights
+    source = OUT.parent/"TerrainGradeWork"
+    h = np.fromfile(source/"current.f32",dtype="<f4").reshape(3201,2561)
+    h += np.fromfile(source/"delta.f32",dtype="<f4").reshape(h.shape)
+    if not np.isfinite(h).all():
+        raise ValueError("地表高程含无效值")
+    bank = Image.new("L",(N,N))
+    draw = ImageDraw.Draw(bank)
+    streams = json.loads((source/"water.json").read_text(encoding="utf-8"))
+    for mesh in streams.values():
+        xy = (np.asarray(mesh["vertices"])[:,:2]-(X0,Y0))*[N/DX,N/DY]
+        points = [tuple(p) for p in xy]
+        for tri in mesh["faces"]:
+            draw.polygon([points[i] for i in tri],fill=255)
+    bank = bank.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(1.65))
+    zones = tuple(p.filter(ImageFilter.GaussianBlur(2.0)) for p in biome_weights(h).split())
+    texture(h,zones,bank)
+
+
+def repaint_native_waterbanks():
+    """仅在旧水路、新河湖及河床调整带内更新湿岸材质。"""
+    from widen import biome_weights
+    job=OUT.parent/"NativeWaters"
+    data=json.loads((job/"network.json").read_text(encoding="utf8"))
+    delta=np.fromfile(job/"delta.f32",dtype="<f4").reshape(3201,2561)
+    height=np.fromfile(job/"current.f32",dtype="<f4").reshape(delta.shape)+delta
+    wet=Image.new("L",(N,N));draw=ImageDraw.Draw(wet)
+    def pixel(p):
+        """世界米制坐标转图谱像素。"""
+        return ((p[0]-X0)*N/DX,(p[1]-Y0)*N/DY)
+    for ring in list(data["shapes"].values())+[l["polygon"] for l in data["lakes"].values()]:
+        draw.polygon([pixel(p) for p in ring],fill=255)
+    area=wet.copy();old=json.loads((OUT.parent/"TerrainGradeWork"/"water.json").read_text(encoding="utf8"))
+    draw=ImageDraw.Draw(area)
+    for mesh in old.values():
+        pts=[pixel(p) for p in mesh["vertices"]]
+        for face in mesh["faces"]:draw.polygon([pts[i] for i in face],fill=255)
+    from PIL import ImageChops
+    shifted=Image.fromarray((abs(delta)>.002).astype(np.uint8)*255).resize((N,N),Image.Resampling.BILINEAR)
+    area=ImageChops.lighter(area,shifted).filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(1.8))
+    bank=wet.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(1.65))
+    zones=tuple(b.filter(ImageFilter.GaussianBlur(2.0)) for b in biome_weights(height).split())
+    texture(height,zones,bank,job)
+    for name in ("地貌底色.png","地表分层.png"):
+        with Image.open(job/name) as new, Image.open(OUT/name) as old:
+            blended=Image.composite(new,old,area)
+        blended.save(OUT/name)
 
 
 def roads():
@@ -125,8 +201,12 @@ def roads():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("target",nargs="?",choices=("land","roads"))
+    parser.add_argument("target",nargs="?",choices=("land","roads","repaint","waterbanks"))
     target = parser.parse_args().target
+    if target == "waterbanks":
+        repaint_native_waterbanks()
+    if target == "repaint":
+        repaint_surface()
     if target in (None,"land"):
         texture()
     if target in (None,"roads"):

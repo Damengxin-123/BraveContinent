@@ -21,6 +21,19 @@ class LXARPG_API ULxTreasureChestWidget : public ULxUIBaseObject, public ILxItem
 {
 	GENERATED_BODY()
 
+private:
+	/** 从槽位和搜索进度快照构建宝箱列表。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+	/** 最新可见宝箱槽位数量。 */
+	int32 RevealedSlotsSnapshot = 0;
+	/** 最新宝箱容量。 */
+	int32 ChestSlotCountSnapshot = 0;
+	/** 尚未发布到界面的搜索进度。 */
+	bool bChestProgressPending = false;
+	/** 尚未发布到界面的完成通知。 */
+	bool bChestCompletionPending = false;
+
+
 public:
 	/** 复用项目现有通用确认界面的蓝图布局。 */
 	ULxTreasureChestWidget();
@@ -57,6 +70,10 @@ public:
 	/** 设置当前界面持有的宝箱组件，通常由交互节点激活事件自动传入。 */
 	UFUNCTION(BlueprintCallable, Category="宝箱UI", DisplayName="设置宝箱组件")
 	void SetTreasureChestComponent(ULxTreasureChestInteractionComponent* InTreasureChestComponent);
+
+	/** 返回当前公开格之前正在搜索的进度，供物品格绘制圆环。 */
+	UFUNCTION(BlueprintPure, Category="宝箱|搜索", DisplayName="获取当前搜索进度")
+	float GetCurrentSearchProgress() const;
 
 	/** 玩家关闭宝箱 UI 时调用，视为取消当前宝箱交互。 */
 	UFUNCTION(BlueprintCallable, Category="宝箱UI", DisplayName="关闭宝箱交互")

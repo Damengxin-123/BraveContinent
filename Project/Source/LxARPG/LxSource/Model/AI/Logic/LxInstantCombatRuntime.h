@@ -7,6 +7,7 @@
 
 class ALxAICharacter;
 class ULxItemSlotData;
+class FLxNpcPathRequest;
 
 /** 本轮决策收到的感知事实，距离判断使用事件位置或最后已知位置。 */
 struct FLxInstantStimulus
@@ -113,8 +114,10 @@ private:
 	void BeginInstruction(const FLxInstantFlowNode& Node, double Now);
 	/** 推进移动、等待或角色动作并返回结果。 */
 	ELxInstantInstructionResult UpdateInstruction(const FLxInstantFlowNode& Node, double Now);
-	/** 提交一次闲逛导航并等待本次请求结束。 */
-	ELxInstantInstructionResult UpdateWander(const FLxInstantFlowNode& Node, double Elapsed);
+	/** 提交一次 NPC 群体寻路请求，等待路径后再开始计算移动时限。 */
+	ELxInstantInstructionResult UpdateNpcMove(const FLxInstantFlowNode& Node, double Now);
+	/** 释放排队请求或结束本条指令正在跟随的路径。 */
+	void ReleaseNpcPath();
 	/** 结束当前指令，清理由该指令占用的资源。 */
 	void EndInstruction(ELxInstantInstructionResult Result);
 	/** 检查行动上下文的目标是否仍有效。 */
@@ -163,6 +166,10 @@ private:
 	FLxInstantStimulus OutcomeInput;
 	/** 当前导航的请求目的地。 */
 	FVector MoveDestination = FVector::ZeroVector;
+	/** 当前 NPC 指令的寻路句柄，指令结束后异步结果无法再启动角色。 */
+	TSharedPtr<FLxNpcPathRequest> NpcPath;
+	/** 选定目标时锁定的路线，确保只推进实际走过的路线。 */
+	FGameplayTag ActiveNpcRoute;
 	/** 记录本实例沿各条路线走到哪个点，成功抵达才推进。 */
 	TMap<FGameplayTag, int32> NextWanderRoutePoint;
 	/** 一次性的打断流程正在接管。 */

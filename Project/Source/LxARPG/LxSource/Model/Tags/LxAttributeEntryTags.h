@@ -32,6 +32,8 @@ UE_DECLARE_GAMEPLAY_TAG_EXTERN(LxTag_Attribute_Combat_BlockDamageReduction);
 UE_DECLARE_GAMEPLAY_TAG_EXTERN(LxTag_Attribute_Combat_Armor);
 UE_DECLARE_GAMEPLAY_TAG_EXTERN(LxTag_Attribute_Combat_AttackPower);
 UE_DECLARE_GAMEPLAY_TAG_EXTERN(LxTag_Attribute_Combat_AttackSpeed);
+/** 施法动作速率，单位为原速倍率。 */
+UE_DECLARE_GAMEPLAY_TAG_EXTERN(LxTag_Attribute_Combat_CastSpeed);
 UE_DECLARE_GAMEPLAY_TAG_EXTERN(LxTag_Attribute_Action);
 UE_DECLARE_GAMEPLAY_TAG_EXTERN(LxTag_Attribute_Action_MovementSpeedBonus);
 UE_DECLARE_GAMEPLAY_TAG_EXTERN(LxTag_Attribute_Action_CarryWeight);

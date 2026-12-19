@@ -29,6 +29,10 @@ public:
 
 	/** 由界面基类转发为蓝图事件，监听者无需依赖每帧轮询。 */
 	FLxMenuStateChanged OnMenuStateChanged;
+	/** 供模块化衣装等纯展示逻辑使用，不创建真实玩家或改变当前选择。 */
+	FORCEINLINE const TWeakObjectPtr<ALxMenuPreviewActor>& GetAppearancePreview() const { return Preview; }
+	/** 返回当前选角的只读快照，未进入游戏时也能恢复展示用装备。 */
+	FORCEINLINE const FLxCharacterSaveRecord* GetAppearanceRecord() const { return Character ? &Character->Record : nullptr; }
 	/** 绑定关卡旅行失败回调，防止加载失败后界面永久锁定。 */
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	/** 游戏实例结束时解除世界引用。 */

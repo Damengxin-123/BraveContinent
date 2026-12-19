@@ -1,4 +1,5 @@
 #include "LxGroundLootActor.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxARPG/LxSource/Systems/SettingSystem/LxGameSettings.h"
 
 #include "Components/SphereComponent.h"
@@ -18,9 +19,10 @@
 #include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ShowInfoConfig/LxItemShowInfoConfigFunctionLibrary.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ShowInfoConfig/LxRarityInfoData.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterBackpackComponent.h"
 #include "LxARPG/LxSource/Model/Item/Logic/LxSafeItemOperations.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
+#include "LxARPG/LxSource/World/Spawn/LxActorSpawnQueueSubsystem.h"
+#include "Engine/Level.h"
 
 namespace
 {
@@ -28,6 +30,16 @@ namespace
 	constexpr float MetersToCentimeters = 100.00f;
 	/** 地面到物品网格最低点的初始悬浮高度。 */
 	constexpr float HoverMeters = 0.26f;
+	/** 弹出阶段的时长（秒）。 */
+	constexpr double LaunchSeconds = 0.42;
+	/** 平地掉落时抛物线相对起落连线的拱高（米）。 */
+	constexpr double ArcHeightMeters = 0.42;
+	/** 物品触地后，从地面平滑升到已有悬浮高度的时长。 */
+	constexpr double RiseToHoverSeconds = 0.16;
+	/** 起飞点略高于来源轴心，避免宝箱脚底或地形遮住弹出的第一帧。 */
+	constexpr double LaunchLiftMeters = 0.20;
+	/** 落地后恢复原有的低频悬浮更新。 */
+	constexpr float HoverTickSeconds = 0.03f;
 
 	/** 获取同一世界的主机时钟，用于一次性落地表现。 */
 	double GetLootServerTime(const UWorld& World)
@@ -42,7 +54,7 @@ ALxGroundLootActor::ALxGroundLootActor()
 	bReplicates = true;
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = false;
-	PrimaryActorTick.TickInterval = 0.03f;
+	PrimaryActorTick.TickInterval = HoverTickSeconds;
 	PickupRange = CreateDefaultSubobject<USphereComponent>(TEXT("拾取范围"));
 	SetRootComponent(PickupRange);
 	PickupRange->SetSphereRadius(1.35f * MetersToCentimeters);
@@ -113,43 +125,78 @@ ALxGroundLootActor::ALxGroundLootActor()
 	DropSound = Sound.Object;
 }
 
+void ALxGroundLootActor::QueueDrops(AActor* Source, const TArray<FLxItemQuote>& Drops)
+{
+	UWorld* World = IsValid(Source) && Source->HasAuthority() ? Source->GetWorld() : nullptr;
+	auto* Queue = World ? World->GetSubsystem<ULxActorSpawnQueueSubsystem>() : nullptr;
+	if (!Queue || !Source->GetLevel() || Drops.IsEmpty()) return;
+
+	const FTransform SourceTransform = Source->GetActorTransform();
+	const TWeakObjectPtr<ULevel> Level(Source->GetLevel());
+	const TWeakObjectPtr<AActor> WeakSource(Source);
+	const TSharedRef<bool> bSoundPending = MakeShared<bool>(true);
+	for (int32 Index = 0; Index < Drops.Num(); ++Index)
+	{
+		Queue->Enqueue([Level, WeakSource, SourceTransform, Item = Drops[Index], Index, Count = Drops.Num(), bSoundPending](UWorld& InWorld)
+		{
+			ULevel* SpawnLevel = Level.Get();
+			if (!SpawnLevel || (SpawnLevel != InWorld.PersistentLevel && !SpawnLevel->bIsVisible)) return;
+			if (SpawnDropAt(InWorld, *SpawnLevel, SourceTransform, WeakSource.Get(), Item, Index, Count, *bSoundPending, nullptr, true))
+				*bSoundPending = false;
+		});
+	}
+}
+
 ALxGroundLootActor* ALxGroundLootActor::SpawnDrop(AActor& Source, const FLxItemQuote& Item, int32 DropIndex,
-	int32 DropCount, bool bPlayDropSound, ULxItemSlotData* PersistentSlot)
+	int32 DropCount, bool bPlayDropSound, ULxItemSlotData* PersistentSlot, bool bAnimateDrop)
 {
 	UWorld* World = Source.GetWorld();
-	if (!Source.HasAuthority() || !World || !World->IsGameWorld() || Item.ItemCount <= 0
-		|| !LxItemConfig::GetItemData(Item.ItemIDTag)) return nullptr;
+	if (!Source.HasAuthority() || !World || !World->IsGameWorld() || !Source.GetLevel()) return nullptr;
+	return SpawnDropAt(*World, *Source.GetLevel(), Source.GetActorTransform(), &Source, Item, DropIndex, DropCount,
+		bPlayDropSound, PersistentSlot, bAnimateDrop);
+}
+
+ALxGroundLootActor* ALxGroundLootActor::SpawnDropAt(UWorld& World, ULevel& Level, const FTransform& SourceTransform,
+	const AActor* FloorTraceIgnoredActor, const FLxItemQuote& Item, int32 DropIndex, int32 DropCount,
+	bool bPlayDropSound, ULxItemSlotData* PersistentSlot, bool bAnimateDrop)
+{
+	if (Item.ItemCount <= 0 || !LxItemConfig::GetItemData(Item.ItemIDTag)) return nullptr;
 
 	// 均匀散开并随堆数扩大半径，贴地时排除来源本身。
-	const float Angle = FMath::DegreesToRadians(Source.GetActorRotation().Yaw + 65.00f)
+	const float Angle = FMath::DegreesToRadians(SourceTransform.Rotator().Yaw + 65.00f)
 		+ 2.00f * UE_PI * DropIndex / FMath::Max(1, DropCount);
 	const float RadiusMeters = FMath::Max(0.55f, 0.12f * DropCount);
-	const FVector Origin = Source.GetActorLocation();
+	const FVector Origin = SourceTransform.GetLocation();
 	const FVector Offset = FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.00) * RadiusMeters * MetersToCentimeters;
 	FVector Location = Origin + Offset;
 	FHitResult Floor;
-	const FCollisionQueryParams Query(SCENE_QUERY_STAT(LxLootFloor), false, &Source);
+	const FCollisionQueryParams Query(SCENE_QUERY_STAT(LxLootFloor), false, FloorTraceIgnoredActor);
 	const FCollisionObjectQueryParams FloorObjects(ECC_WorldStatic);
 	const FVector Down = FVector::UpVector * (8.00f * MetersToCentimeters);
 	const FVector Up = FVector::UpVector * (0.50f * MetersToCentimeters);
-	if (World->LineTraceSingleByObjectType(Floor, Location + Up, Location - Down, FloorObjects, Query)
-		|| World->LineTraceSingleByObjectType(Floor, Origin + Up, Origin - Down, FloorObjects, Query))
+	if (World.LineTraceSingleByObjectType(Floor, Location + Up, Location - Down, FloorObjects, Query)
+		|| World.LineTraceSingleByObjectType(Floor, Origin + Up, Origin - Down, FloorObjects, Query))
 	{
 		Location = Floor.ImpactPoint;
 	}
 
 	const FTransform SpawnTransform(FRotator::ZeroRotator, Location);
 	FActorSpawnParameters Params;
-	Params.OverrideLevel = Source.GetLevel();
+	Params.OverrideLevel = &Level;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	Params.bDeferConstruction = true;
-	ALxGroundLootActor* Drop = World->SpawnActor<ALxGroundLootActor>(StaticClass(), SpawnTransform, Params);
+	ALxGroundLootActor* Drop = World.SpawnActor<ALxGroundLootActor>(StaticClass(), SpawnTransform, Params);
 	if (!Drop) return nullptr;
 	Drop->PickupItem = Item;
 	Drop->bDropped = true;
 	Drop->bUsesPersistentSlot = PersistentSlot != nullptr;
 	Drop->SourceSlot = PersistentSlot;
-	if (bPlayDropSound) Drop->SoundServerTime = static_cast<float>(GetLootServerTime(*World));
+	if (bAnimateDrop)
+	{
+		Drop->Launch.OriginOffset = Origin + FVector::UpVector * (LaunchLiftMeters * MetersToCentimeters) - Location;
+		Drop->Launch.StartSeconds = GetLootServerTime(World);
+		Drop->Launch.bPlayLandingSound = bPlayDropSound;
+	}
 	Drop->FinishSpawning(SpawnTransform);
 	return Drop;
 }
@@ -182,7 +229,7 @@ void ALxGroundLootActor::OnConstruction(const FTransform& Transform)
 
 bool ALxGroundLootActor::TransferToBackpack(const ALxBaseCharacter& Character)
 {
-	ULxCharacterBackpackModule* Backpack = Character.GetCharacterBackpackComponent();
+	ULxCharacterDataTransactionComponent* Backpack = Character.FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	if (!HasAuthority() || !Backpack || bTransferring || PickupItem.ItemCount <= 0) return false;
 	TGuardValue<bool> Guard(bTransferring, true);
 	if (bUsesPersistentSlot)
@@ -204,7 +251,7 @@ void ALxGroundLootActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ALxGroundLootActor, PickupItem);
 	DOREPLIFETIME(ALxGroundLootActor, bDropped);
-	DOREPLIFETIME(ALxGroundLootActor, SoundServerTime);
+	DOREPLIFETIME_CONDITION(ALxGroundLootActor, Launch, COND_InitialOnly);
 }
 
 void ALxGroundLootActor::OnRep_PickupPresentation()
@@ -255,7 +302,7 @@ void ALxGroundLootActor::OnRep_PickupPresentation()
 	}
 	for (UStaticMeshComponent* Panel : BeamPanels)
 	{
-		Panel->SetVisibility(bShowDrop && BeamMaterial != nullptr);
+		Panel->SetVisibility(bShowDrop && bShowingLanding && BeamMaterial != nullptr);
 		if (!bShowDrop || !BeamMaterial) continue;
 		Panel->SetRelativeScale3D(FVector(0.42f, HeightMeters, 1.00f));
 		Panel->SetRelativeLocation(FVector(0.00, 0.00, HeightMeters * 0.50f * MetersToCentimeters));
@@ -264,22 +311,56 @@ void ALxGroundLootActor::OnRep_PickupPresentation()
 		if (Dynamic) Dynamic->SetVectorParameterValue(TEXT("稀有度颜色"), Color);
 	}
 	SetActorTickEnabled(bShowDrop);
-	if (bShowDrop && !bHandledDropSound && SoundServerTime >= 0.00f)
+	if (bShowDrop)
 	{
-		bHandledDropSound = true;
-		if (DropSound && FMath::Abs(GetLootServerTime(*GetWorld()) - SoundServerTime) < 1.20)
-			UGameplayStatics::PlaySoundAtLocation(this, DropSound, GetActorLocation());
+		UpdateDropMotion();
+		SetActorTickInterval(bShowingLanding ? HoverTickSeconds : 0.00f);
 	}
 }
 
 void ALxGroundLootActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	UpdateDropMotion();
+}
+
+void ALxGroundLootActor::UpdateDropMotion()
+{
+	const double Age = Launch.StartSeconds >= 0.00
+		? FMath::Max(0.00, GetLootServerTime(*GetWorld()) - Launch.StartSeconds)
+		: LaunchSeconds + RiseToHoverSeconds;
+	const bool bLanded = Age >= LaunchSeconds;
+	if (bLanded != bShowingLanding)
+	{
+		bShowingLanding = bLanded;
+		for (UStaticMeshComponent* Panel : BeamPanels) Panel->SetVisibility(bLanded && BeamMaterial != nullptr);
+		SetActorTickInterval(bLanded ? HoverTickSeconds : 0.00f);
+	}
+	if (bLanded && Launch.bPlayLandingSound && !bHandledDropSound)
+	{
+		bHandledDropSound = true;
+		if (DropSound && Age < LaunchSeconds + 1.20)
+			UGameplayStatics::PlaySoundAtLocation(this, DropSound, GetActorLocation());
+	}
+
 	const UStaticMesh* Mesh = ItemMesh->GetStaticMesh();
 	if (!Mesh) return;
 	const double Phase = GetWorld()->GetTimeSeconds() + GetActorLocation().X / MetersToCentimeters;
-	const double Height = (HoverMeters + 0.04 * FMath::Sin(Phase * 2.10)) * MetersToCentimeters;
 	const double Bottom = Mesh->GetBounds().GetBox().Min.Z * ItemMesh->GetRelativeScale3D().Z;
-	ItemMesh->SetRelativeLocationAndRotation(FVector(0.00, 0.00, Height - Bottom),
-		FRotator(0.00, FMath::Fmod(Phase * 28.00, 360.00), 0.00));
+	const double Yaw = FMath::Fmod(Phase * 28.00, 360.00);
+	if (!bLanded)
+	{
+		const double Alpha = Age / LaunchSeconds;
+		// 补偿来源与地面的高差，让从较高位置出发的物品也先向上弹出。
+		const double ArcHeight = ArcHeightMeters * MetersToCentimeters + 0.25 * FMath::Abs(Launch.OriginOffset.Z);
+		const double Arc = 4.00 * ArcHeight * Alpha * (1.00 - Alpha);
+		FVector Position = FVector(Launch.OriginOffset) * (1.00 - Alpha);
+		Position.Z += Arc - Bottom;
+		ItemMesh->SetRelativeLocationAndRotation(Position, FRotator(0.00, Yaw + (Alpha - 1.00) * 125.00, 0.00));
+		return;
+	}
+
+	const double RiseAlpha = FMath::Clamp((Age - LaunchSeconds) / RiseToHoverSeconds, 0.00, 1.00);
+	const double Height = RiseAlpha * (HoverMeters + 0.04 * FMath::Sin(Phase * 2.10)) * MetersToCentimeters;
+	ItemMesh->SetRelativeLocationAndRotation(FVector(0.00, 0.00, Height - Bottom), FRotator(0.00, Yaw, 0.00));
 }

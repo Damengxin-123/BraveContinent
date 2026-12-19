@@ -1,5 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "LxARPG/Tests/Support/LxCharacterTestAccess.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
@@ -8,7 +10,6 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/WorldSettings.h"
 #include "LxSource/Model/AI/Logic/LxInstantCombatRuntime.h"
-#include "LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
 #include "LxSource/Model/Attribute/Logic/LxCharacterBaseAttributeSet.h"
 #include "LxSource/Model/Companion/Logic/LxCompanionComponent.h"
 #include "LxSource/Model/Companion/Logic/LxDriverSeatComponent.h"
@@ -61,7 +62,7 @@ bool FLxPartyTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("NPC 使用独立行为树"), Friend->SetCharacterBehaviorTree(OriginalTree));
     auto* Probe = Hero->InteractionProbe.Get();
     Probe->TickComponent(0.10f, LEVELTICK_All, &Probe->PrimaryComponentTick);
-    Hero->GetPlayerInteractionComponent()->SelectEntranceOptionByIndex(0);
+    FLxCharacterTestAccess::Interaction(Hero)->SelectEntranceOptionByIndex(0);
     auto* Party = Hero->GetCompanionComponent();
     TestTrue(TEXT("附近交互入队后使用队友树"), Friend->GetPartyLeader() == Hero
         && Cast<ULxTeammateBehaviorTree>(Friend->GetCharacterBehaviorTree()) != nullptr);
@@ -85,7 +86,7 @@ bool FLxPartyTest::RunTest(const FString& Parameters)
     // 将护盾与生命合计，防止护盾吸收伤害后漏报误伤。
     const auto Vitality = [](ALxBaseCharacter* Actor)
     {
-        auto* Set = Actor->GetCharacterAttributeComponent()->GetRuntimeAttributeSet();
+        auto* Set = Actor->FindComponentByClass<ULxCharacterDataTransactionComponent>();
         FLxResourceAttributeData Health, Shield;
         Set->GetResourceAttribute(LxTag_Attribute_Resource_Health, Health);
         Set->GetResourceAttribute(LxTag_Attribute_Resource_Shield, Shield);
@@ -104,14 +105,43 @@ bool FLxPartyTest::RunTest(const FString& Parameters)
         {
             TestTrue(TEXT("召唤物执行跟随"), Runtime->GetCommand() == ELxInstantCommand::FollowLeader);
             Enemy = World->SpawnActor<ALxTrainingDummyCharacter>(Summon->GetActorLocation()
-                + FVector::ForwardVector * (1.75 * Meter), FRotator::ZeroRotator);
+                + Summon->GetActorForwardVector() * (1.00 * Meter), FRotator::ZeroRotator);
             if (TestNotNull(TEXT("敌方木桩"), Enemy))
             {
-                TestTrue(TEXT("施放死战技能"), CastSkill(TEXT("死战"), Enemy));
+                TestTrue(TEXT("施放攻击指挥"), CastSkill(TEXT("攻击"), nullptr));
                 return false;
             }
         }
-        if (Frame == 10 && TestNotNull(TEXT("召唤物仍受控制"), Runtime))
+        if (Frame >= 10 && Frame < 30) return false;
+        if (Frame == 30 && Enemy)
+        {
+            TestFalse(TEXT("普通攻击指挥让召唤物实际命中敌人"), Enemy->GetRecentDamageHistory().IsEmpty());
+            Enemy->SetActorLocation(Hero->GetActorLocation() + FVector(7.00 * Meter, 0.00, 0.00));
+            TestTrue(TEXT("切换守护"), CastSkill(TEXT("守护"), nullptr));
+            return false;
+        }
+        if (Frame == 35)
+        {
+            TestTrue(TEXT("敌人远离队长时回防"), Runtime && Runtime->GetInstructionNode() == FName(TEXT("守护")));
+            Enemy->ClearDamageHistory();
+            Enemy->SetActorLocation(Summon->GetActorLocation() + Summon->GetActorForwardVector() * Meter);
+            return false;
+        }
+        if (Frame > 35 && Frame < 60) return false;
+        if (Frame == 60)
+        {
+            TestFalse(TEXT("守护中迎击靠近队长的敌人"), Enemy->GetRecentDamageHistory().IsEmpty());
+            Enemy->SetActorLocation(Hero->GetActorLocation() + FVector(7.00 * Meter, 0.00, 0.00));
+            return false;
+        }
+        if (Frame == 65)
+        {
+            TestTrue(TEXT("敌人离开守护半径即脱离追击"), Runtime && Runtime->GetInstructionNode() == FName(TEXT("守护")));
+            Enemy->SetActorLocation(Summon->GetActorLocation() + Summon->GetActorForwardVector() * Meter);
+            TestTrue(TEXT("施放死战技能"), CastSkill(TEXT("死战"), Enemy));
+            return false;
+        }
+        if (Frame == 70 && TestNotNull(TEXT("召唤物仍受控制"), Runtime))
         {
             const auto* Member = Party->FindMember(Summon);
             TestTrue(TEXT("锁定技能目标并执行死战"), Member && Member->Target == Enemy
@@ -120,7 +150,7 @@ bool FLxPartyTest::RunTest(const FString& Parameters)
             TestTrue(TEXT("施放原地自爆技能"), CastSkill(TEXT("自爆"), nullptr));
             return false;
         }
-        if (Frame == 15)
+        if (Frame == 75)
         {
             TestTrue(TEXT("自爆消耗召唤物并伤害敌人"), !Summon && !Enemy->GetRecentDamageHistory().IsEmpty());
             TestTrue(TEXT("主人与队友无伤"), Vitality(Hero) >= HeroBefore && Vitality(Friend) >= FriendBefore);

@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "LxLocalWeather.h"
 #include "LxWorldTimeSaveData.generated.h"
 
 /** 地图共享时间快照；旧档缺少字段时从第一天早晨八点开始。 */
@@ -13,10 +14,17 @@ struct LXARPG_API FLxWorldTimeSaveData
 	/** 每个游戏运行秒推进的历法秒数，默认二十四分钟经过一天。 */
 	UPROPERTY(SaveGame, EditAnywhere, BlueprintReadOnly, Category="世界信息|时间", meta=(DisplayName="时间流速", ClampMin="0"))
 	double TimeScale = 60.0;
+	/** 固定世界天气序列，零表示旧档尚未初始化。 */
+	UPROPERTY(SaveGame)
+	int32 WeatherSeed = 0;
+	/** 初次启用天气时的累计历法秒数。 */
+	UPROPERTY(SaveGame)
+	double WeatherStart = 0.00;
 	/** 检查非有限值和负数，阻止无效时间参与计算。 */
 	bool IsValid() const
 	{
 		return FMath::IsFinite(TotalGameSeconds) && TotalGameSeconds >= 0.0
-			&& FMath::IsFinite(TimeScale) && TimeScale >= 0.0;
+			&& FMath::IsFinite(TimeScale) && TimeScale >= 0.0
+			&& FMath::IsFinite(WeatherStart) && WeatherStart >= 0.00;
 	}
 };

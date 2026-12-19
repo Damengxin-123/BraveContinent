@@ -1,4 +1,5 @@
 #include "World/BCIslandPresentationSubsystem.h"
+#include "LxARPG/LxSource/Systems/WorldInfo/LxWorldScheduler.h"
 
 #include "Components/AudioComponent.h"
 #include "Components/DecalComponent.h"
@@ -89,14 +90,21 @@ void UBCIslandPresentationSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	SpawnedHandle = InWorld.AddOnActorSpawnedHandler(
 		FOnActorSpawned::FDelegate::CreateUObject(this, &ThisClass::QueueSpawnedActor));
 	LevelAddedHandle = FWorldDelegates::LevelAddedToWorld.AddUObject(this, &ThisClass::HandleLevelAdded);
-	InWorld.GetTimerManager().SetTimer(UpdateTimer, this, &ThisClass::UpdateIslands, UpdateIntervalSeconds, true, 0.00f);
+	auto* Scheduler = InWorld.GetSubsystem<ULxWorldScheduler>();
+	const auto Refresh = FSimpleDelegate::CreateUObject(this, &ThisClass::UpdateIslands);
+	InitialUpdate = Scheduler->Enqueue(this, Refresh, ELxWork::Scene);
+	UpdateTimer = Scheduler->Add(this, Refresh, UpdateIntervalSeconds, ELxWork::Scene);
 }
 
 void UBCIslandPresentationSubsystem::Deinitialize()
 {
 	if (UWorld* World = GetWorld())
 	{
-		World->GetTimerManager().ClearTimer(UpdateTimer);
+		if (auto* Scheduler = World->GetSubsystem<ULxWorldScheduler>())
+		{
+			Scheduler->Cancel(InitialUpdate);
+			Scheduler->Cancel(UpdateTimer);
+		}
 		if (SpawnedHandle.IsValid()) World->RemoveOnActorSpawnedHandler(SpawnedHandle);
 	}
 	FWorldDelegates::LevelAddedToWorld.Remove(LevelAddedHandle);

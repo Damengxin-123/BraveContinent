@@ -1,19 +1,14 @@
 #include "LxMotionRangeMode.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/InputComponent.h"
 #include "LxSource/Player/Characters/LxPlayerCharacter.h"
-#include "LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
 #include "LxSource/Model/Attribute/Logic/LxCharacterBaseAttributeSet.h"
-#include "LxSource/Model/Attribute/Logic/LxCharacterFactionAttributeObject.h"
-#include "LxSource/Model/BehaviorControl/LxCharacterLocomotionComponent.h"
-#include "LxSource/Model/Item/Logic/LxCharacterEquipmentComponent.h"
-#include "LxSource/Model/Item/Logic/LxCharacterBackpackComponent.h"
 #include "LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
 #include "LxSource/Model/Item/DataType/ConstData/LxItemConstData.h"
 #include "NativeGameplayTags.h"
 #include "Engine/Engine.h"
-#include "LxSource/Model/Item/EquipmentVisual/LxEquipmentVisualComponent.h"
 #include "LxSource/Model/Tags/LxAttributeEntryTags.h"
 #include "LxSource/Systems/LxLocalPlayerSubsystem.h"
 #include "LxSource/Systems/SaveSystem/LxCharacterSaveComponent.h"
@@ -89,7 +84,7 @@ void ALxMotionRangeMode::StartPlay()
 	{
 		Target->InitialCharacterInformation();
 		TargetStart = Target->GetActorTransform();
-		auto* Attributes = Target->GetCharacterAttributeComponent();
+		auto* Attributes = Target->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 		FLxEffectSourceContext Source;
 		Source.SourceActor = Target;
 		Source.SourceName = TEXT("倒地试验靶");
@@ -107,8 +102,8 @@ void ALxMotionRangeMode::StartPlay()
 		FLxCharacterFactionData Faction;
 		Faction.FriendlyTags.AddTag(FGameplayTag::RequestGameplayTag(TEXT("阵营.种类.怪物")));
 		Faction.HostileTags.AddTag(FGameplayTag::RequestGameplayTag(TEXT("阵营.种类.市民")));
-		Attributes->GetFactionAttributeObject()->SetCharacterFactionData(Faction);
-		Attributes->OnLifecycleStateChanged.AddUObject(this, &ThisClass::TargetLifeChanged);
+		Attributes->SetCharacterFactionData(Faction);
+		Attributes->OnLifeEvent.AddUObject(this, &ThisClass::TargetLifeChanged);
 	}
 	if (!bDirectPractice || !PracticePlayer) return;
 	APlayerController* PC = GetWorld()->GetFirstPlayerController();
@@ -146,7 +141,7 @@ void ALxMotionRangeMode::AdjustSpeed(float DeltaMetersPerSecond)
 	if (LastSpeedChangeFrame == GFrameCounter) return;
 	LastSpeedChangeFrame = GFrameCounter;
 	WalkMetersPerSecond = FMath::Clamp(WalkMetersPerSecond + DeltaMetersPerSecond, 0.65f, 7.00f);
-	auto* Base = PracticePlayer->GetCharacterAttributeComponent()->GetRuntimeAttributeSet();
+	auto* Base = PracticePlayer->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	FLxScalarAttributeData Speed;
 	if (Base && Base->GetScalarAttribute(LxTag_Attribute_Action_BaseMovementSpeed, Speed) && Speed.Value > 0.0f)
 	{
@@ -160,7 +155,7 @@ void ALxMotionRangeMode::AdjustSpeed(float DeltaMetersPerSecond)
 		Gaits.LowSpeedMultiplier = WalkMetersPerSecond / ActualBase;
 		Gaits.MediumSpeedMultiplier = 7.00f / ActualBase;
 		Gaits.HighSpeedMultiplier = Gaits.MediumSpeedMultiplier;
-		PracticePlayer->GetCharacterLocomotionComponent()->SetMovementConfig(Gaits);
+		PracticePlayer->FindComponentByClass<ULxCharacterDataTransactionComponent>()->SetMovementConfig(Gaits);
 	}
 
 }
@@ -168,8 +163,8 @@ void ALxMotionRangeMode::AdjustSpeed(float DeltaMetersPerSecond)
 void ALxMotionRangeMode::ToggleTravelBoots()
 {
 	if (!PracticePlayer) return;
-	auto* Equipment = PracticePlayer->GetCharacterEquipmentComponent();
-	auto* Bag = PracticePlayer->GetCharacterBackpackComponent();
+	auto* Equipment = PracticePlayer->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+	auto* Bag = PracticePlayer->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	if (!Equipment || !Bag) return;
 	for (ULxItemSlotData* Foot : Equipment->GetEquipmentSlots())
 	{
@@ -214,8 +209,8 @@ void ALxMotionRangeMode::ToggleTravelBoots()
 void ALxMotionRangeMode::EquipPracticeWeapon(bool bHammer)
 {
 	if (!PracticePlayer) return;
-	auto* Equipment = PracticePlayer->GetCharacterEquipmentComponent();
-	auto* Bag = PracticePlayer->GetCharacterBackpackComponent();
+	auto* Equipment = PracticePlayer->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+	auto* Bag = PracticePlayer->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	if (!Bag || !Equipment || Equipment->GetEquipmentSlots().IsEmpty()) return;
 	auto* Main = Equipment->GetEquipmentSlots()[0].Get();
 	const auto Staff = FGameplayTag::RequestGameplayTag(TEXT("物品.装备.武器.法杖.单手法杖.蓝晶法杖"));
@@ -245,7 +240,7 @@ void ALxMotionRangeMode::ResetTarget()
 {
 	if (!IsValid(Target)) return;
 	Target->SetActorTransform(TargetStart, false, nullptr, ETeleportType::TeleportPhysics);
-	auto* Attributes = Target->GetCharacterAttributeComponent();
+	auto* Attributes = Target->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	Attributes->SetCharacterAlive();
 	Attributes->ApplyResourceRecoveryDeltas({{LxTag_Attribute_Resource_Health, 1.0f}});
 	Target->SetCharacterState(ELxCharacterState::Idle);

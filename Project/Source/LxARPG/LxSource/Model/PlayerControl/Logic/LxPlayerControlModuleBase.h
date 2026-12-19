@@ -51,6 +51,8 @@ protected:
 	TObjectPtr<ULxPlayerControlComponent> OwnerComponent;
 
 private:
+	/** 过滤本模块订阅的输入。 */
+	void ReceiveControlInput(ELxInputActionID Action, FLxInputValue Value);
 	/** 当前模块已经注册的输入行为。 */
 	TSet<ELxInputActionID> RegisteredInputActionIDs;
 };

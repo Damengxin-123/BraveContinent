@@ -1,4 +1,5 @@
 #include "LxSkillUnitCreateAsyncAction.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "LxSkill.h"
 #include "LxARPG/LxSource/Model/Skill/Logic/SkillUnit/LxScalingAreaSkillUnitActor.h"
@@ -18,7 +19,6 @@
 #include "LxARPG/LxSource/Model/Skill/Logic/SkillUnit/LxPeriodicAuraEffectSkillUnitActor.h"
 #include "LxARPG/LxSource/Model/Skill/Logic/SkillUnit/LxSpawnEntitySkillUnitActor.h"
 #include "LxARPG/LxSource/Model/Skill/Logic/SkillUnit/LxTriggerSkillUnitActor.h"
-#include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkillCastComponent.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
 
 ULxSkillUnitCreateAsyncAction* ULxSkillUnitCreateAsyncAction::CreateStraightProjectileUnitsAsync(
@@ -397,7 +397,7 @@ bool ULxSkillUnitCreateAsyncAction::StopContinuousSkillRelease()
 	{
 		if (const ALxBaseCharacter* CasterCharacter = Cast<ALxBaseCharacter>(Skill->GetSkillCasterActor()))
 		{
-			if (ULxSkillCastModule* SkillCastModule = CasterCharacter->GetSkillCastComponent())
+			if (auto* SkillCastModule = CasterCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>())
 			{
 				bStopped = SkillCastModule->StopSustainedRelease(Skill);
 			}

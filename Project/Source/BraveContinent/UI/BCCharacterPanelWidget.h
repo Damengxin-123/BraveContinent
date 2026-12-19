@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "UI/BCCharacterPanelTypes.h"
 #include "BCCharacterPanelWidget.generated.h"
 
@@ -14,9 +14,14 @@ class UScrollBox;
 
 /** 本地角色六页业务面板；只管理展示、订阅和命令路由。 */
 UCLASS(BlueprintType, Blueprintable, meta=(DisplayName="角色功能面板"))
-class BRAVECONTINENT_API UBCCharacterPanelWidget : public UUserWidget
+class BRAVECONTINENT_API UBCCharacterPanelWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
+
+private:
+	/** 在角色面板可见时应用最新页面与角色数据。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
 public:
 	/** 设置可接收键盘焦点和默认数据行蓝图。 */
 	UBCCharacterPanelWidget(const FObjectInitializer& ObjectInitializer);

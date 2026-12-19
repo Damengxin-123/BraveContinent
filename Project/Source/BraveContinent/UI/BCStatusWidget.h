@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "Character/BCCharacterTypes.h"
 #include "BCStatusWidget.generated.h"
 
@@ -12,9 +12,14 @@ class UBorder;
 
 /** 简易数据显示界面；C++ 绑定业务，蓝图子类只布置可选控件。 */
 UCLASS(Blueprintable, meta=(DisplayName="角色数据界面"))
-class BRAVECONTINENT_API UBCStatusWidget : public UUserWidget
+class BRAVECONTINENT_API UBCStatusWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
+
+private:
+	/** 用事件保存的角色状态快照更新原型 HUD。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
 public:
 	/** 先解绑旧角色，再绑定新角色并立即查询一次快照。 */
 	UFUNCTION(BlueprintCallable, Category="界面|角色数据", meta=(DisplayName="绑定角色"))

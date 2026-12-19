@@ -1,14 +1,17 @@
+#include "LxARPG/LxSource/Model/DataTransaction/LxManagedItemSaveModule.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterItemManagementComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxManagedBackpackModule.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxManagedEquipmentModule.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxManagedProfessionModule.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxManagedQuestModule.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxManagedSkillBackpackModule.h"
 #include "LxCharacterSaveComponent.h"
 
-#include "LxARPG/LxSource/Model/Content/Logic/LxCharacterContentComponent.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Skill/LxSkillItem.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterBackpackComponent.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterEquipmentComponent.h"
-#include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkillBackpackComponent.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
 
-ULxItemSlotData* ULxCharacterSaveComponent::GetShortcutSlot(int32 ShortcutIndex)
+ULxItemSlotData* ULxManagedItemSaveModule::GetShortcutSlot(int32 ShortcutIndex)
 {
 	if (ShortcutIndex < 0 || ShortcutIndex >= ShortcutSlotCount) return nullptr;
 	ShortcutSlots.SetNum(ShortcutSlotCount);
@@ -21,11 +24,10 @@ ULxItemSlotData* ULxCharacterSaveComponent::GetShortcutSlot(int32 ShortcutIndex)
 	return ShortcutSlots[ShortcutIndex];
 }
 
-void ULxCharacterSaveComponent::CaptureShortcutSaveData(TArray<FLxShortcutSaveRecord>& OutRecords) const
+void ULxManagedItemSaveModule::CaptureShortcutSaveData(TArray<FLxShortcutSaveRecord>& OutRecords) const
 {
 	OutRecords.SetNum(ShortcutSlotCount);
-	const ALxBaseCharacter* Character = Cast<ALxBaseCharacter>(GetOwner());
-	const ULxCharacterContentComponent* Content = Character ? Character->GetCharacterContentComponent() : nullptr;
+	auto* Content = GetItemManager();
 	if (!Content) return;
 	for (int32 Index = 0; Index < ShortcutSlotCount; ++Index)
 	{
@@ -48,9 +50,9 @@ void ULxCharacterSaveComponent::CaptureShortcutSaveData(TArray<FLxShortcutSaveRe
 			}
 			return false;
 		};
-		if (Content->GetBackpackModule() && FindSource(Content->GetBackpackModule()->GetAllItems(), ELxShortcutItemSource::Backpack)) continue;
-		if (Content->GetEquipmentModule() && FindSource(Content->GetEquipmentModule()->GetEquipmentSlots(), ELxShortcutItemSource::Equipment)) continue;
-		const auto* Skills = Content->GetSkillBackpackModule();
+		if (Content->BackpackModule.Get() && FindSource(Content->BackpackModule.Get()->GetAllItems(), ELxShortcutItemSource::Backpack)) continue;
+		if (Content->EquipmentModule.Get() && FindSource(Content->EquipmentModule.Get()->GetEquipmentSlots(), ELxShortcutItemSource::Equipment)) continue;
+		const auto* Skills = Content->SkillBackpackModule.Get();
 		const auto* Skill = Cast<ULxSkillItem>(Item);
 		if (!Skills || !Skill) continue;
 		const FGuid RuneId = Skill->GetRuneSkillId();
@@ -63,7 +65,7 @@ void ULxCharacterSaveComponent::CaptureShortcutSaveData(TArray<FLxShortcutSaveRe
 	}
 }
 
-bool ULxCharacterSaveComponent::RestoreLANShortcuts(const TArray<FLxShortcutSaveRecord>& Records)
+bool ULxManagedItemSaveModule::RestoreLANShortcuts(const TArray<FLxShortcutSaveRecord>& Records)
 {
     if (!ValidateShortcutSaveData(Records)) return false;
     RestoreShortcutSaveData(Records);
@@ -73,7 +75,7 @@ bool ULxCharacterSaveComponent::RestoreLANShortcuts(const TArray<FLxShortcutSave
     return true;
 }
 
-bool ULxCharacterSaveComponent::ValidateShortcutSaveData(const TArray<FLxShortcutSaveRecord>& Records)
+bool ULxManagedItemSaveModule::ValidateShortcutSaveData(const TArray<FLxShortcutSaveRecord>& Records)
 {
 	if (Records.Num() > ShortcutSlotCount) return false;
 	for (const FLxShortcutSaveRecord& Record : Records)
@@ -98,10 +100,9 @@ bool ULxCharacterSaveComponent::ValidateShortcutSaveData(const TArray<FLxShortcu
 	return true;
 }
 
-void ULxCharacterSaveComponent::RestoreShortcutSaveData(const TArray<FLxShortcutSaveRecord>& Records)
+void ULxManagedItemSaveModule::RestoreShortcutSaveData(const TArray<FLxShortcutSaveRecord>& Records)
 {
-	const ALxBaseCharacter* Character = Cast<ALxBaseCharacter>(GetOwner());
-	const ULxCharacterContentComponent* Content = Character ? Character->GetCharacterContentComponent() : nullptr;
+	auto* Content = GetItemManager();
 	for (int32 Index = 0; Index < ShortcutSlotCount; ++Index)
 	{
 		ULxItemSlotData* Shortcut = GetShortcutSlot(Index);
@@ -109,18 +110,18 @@ void ULxCharacterSaveComponent::RestoreShortcutSaveData(const TArray<FLxShortcut
 		if (Content && Records.IsValidIndex(Index))
 		{
 			const FLxShortcutSaveRecord& Record = Records[Index];
-			if (Record.Source == ELxShortcutItemSource::Backpack && Content->GetBackpackModule())
+			if (Record.Source == ELxShortcutItemSource::Backpack && Content->BackpackModule.Get())
 			{
-				if (ULxItemSlotData* Slot = Content->GetBackpackModule()->GetBackpackSlotAt(Record.SlotIndex)) Item = Slot->GetItem();
+				if (ULxItemSlotData* Slot = Content->BackpackModule.Get()->GetBackpackSlotAt(Record.SlotIndex)) Item = Slot->GetItem();
 			}
-			else if (Record.Source == ELxShortcutItemSource::Equipment && Content->GetEquipmentModule())
+			else if (Record.Source == ELxShortcutItemSource::Equipment && Content->EquipmentModule.Get())
 			{
-				const auto& Slots = Content->GetEquipmentModule()->GetEquipmentSlots();
+				const auto& Slots = Content->EquipmentModule.Get()->GetEquipmentSlots();
 				if (Slots.IsValidIndex(Record.SlotIndex) && Slots[Record.SlotIndex]) Item = Slots[Record.SlotIndex]->GetItem();
 			}
-			else if (Record.Source == ELxShortcutItemSource::SkillBackpack && Content->GetSkillBackpackModule())
+			else if (Record.Source == ELxShortcutItemSource::SkillBackpack && Content->SkillBackpackModule.Get())
 			{
-				const auto* Skills = Content->GetSkillBackpackModule();
+				const auto* Skills = Content->SkillBackpackModule.Get();
 				Item = Record.RuneSkillId.IsValid()
 					? Skills->FindRuneSkill(Record.RuneSkillId) : Skills->FindSkillItemByTagID(Record.ItemIDTag);
 			}

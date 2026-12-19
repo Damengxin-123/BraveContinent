@@ -1,6 +1,6 @@
-#include "LxARPG/LxSource/Systems/LAN/LxLANSubsystem.h"
-
 #if WITH_DEV_AUTOMATION_TESTS
+#include "LxARPG/LxSource/Systems/LAN/LxLANSubsystem.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxGroundLootSmoke.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
@@ -31,7 +31,6 @@
 #include "LxARPG/LxSource/UI/Manager/LxTogglePanelUIManager.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "LxARPG/LxSource/UI/Profession/LxProfessionWidget.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ItemBase/LxItemBase.h"
 
@@ -160,7 +159,7 @@ namespace LxLANSmoke
                                 {
                                     auto* Pawn = Cast<ALxPlayerCharacter>(Guest->GetPawn());
                                     const FGameplayTag Book = FGameplayTag::RequestGameplayTag(TEXT("物品.消耗品.职业书.实习魔法师"));
-                                    if (!Pawn || !Pawn->GetCharacterDataTransferComponent()->AddItemListToBackpack({FLxItemQuote(Book, 1)}))
+                                    if (!Pawn || !Pawn->FindComponentByClass<ULxCharacterDataTransactionComponent>()->AddItemList({FLxItemQuote(Book, 1)}))
                                         return Finish(false, TEXT("无法为访客准备职业书。"));
                                     bGuestBookProvided = true;
                                 }
@@ -246,7 +245,7 @@ namespace LxLANSmoke
                     if (!ProfessionUI) return Finish(false,TEXT("客户端职业窗口未构建。"));
                     const FGameplayTag Mage=FGameplayTag::RequestGameplayTag(TEXT("职业.战斗.魔法师.见习魔法师"));
                     ProfessionUI->SelectProfession(Mage);
-                    auto* Data=ProfessionUI->m_pCharacterDataTransferComponent.Get();
+                    auto* Data=ProfessionUI->CharacterTransaction.Get();
                     if (!Data || Data->GetOwner()!=PC->GetPawn() || ProfessionUI->GetSelectedProfessionIDTag()!=Mage)
                         return Finish(false,TEXT("客户端职业UI未绑定当前角色或可学习定义。"));
                     InitialClientTime = Time->GetWorldTime().TotalGameSeconds;
@@ -259,7 +258,7 @@ namespace LxLANSmoke
                     bClientTimeAdvanced |= Time->GetWorldTime().TotalGameSeconds > InitialClientTime + 1.00;
                     if (const auto* Player=PC ? Cast<ALxPlayerCharacter>(PC->GetPawn()) : nullptr)
                     {
-                        auto* Data = Player->GetCharacterDataTransferComponent();
+                        auto* Data = Player->FindComponentByClass<ULxCharacterDataTransactionComponent>();
                         const FGameplayTag Book = FGameplayTag::RequestGameplayTag(TEXT("物品.消耗品.职业书.实习魔法师"));
                         if (!bGuestBookRead)
                         {
@@ -276,7 +275,7 @@ namespace LxLANSmoke
                         FLxProfessionRuntimeData Runtime;
                         bClientProfessionSynced |= bGuestBookRead && Data->GetProfessionRuntimeData(
                             FGameplayTag::RequestGameplayTag(TEXT("职业.战斗.魔法师.见习魔法师")),Runtime) && Runtime.Level==1
-                            && !Data->CheckHaveBackpackItemList({FLxItemQuote(Book, 1)});
+                            && !Data->CheckHaveItemList({FLxItemQuote(Book, 1)});
                     }
                 }
                 if (Phase == 3 && !LAN->IsRemoteSession())

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "LxARPG/LxSource/Model/Aim/LxPlayerAimComponent.h"
+#include "LxPlayerAimTypes.h"
 #include "LxARPG/LxSource/Model/PlayerControl/Logic/LxPlayerControlModuleBase.h"
 #include "LxPlayerAimModule.generated.h"
 

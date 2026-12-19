@@ -6,7 +6,6 @@
 #include "LxProjectileSkillUnitActor.generated.h"
 
 class UPrimitiveComponent;
-class ULxSkillDetectionComponent;
 class ULxSkillLifeComponent;
 class ULxSkillMovementComponent;
 class ALxProjectileSkillUnitActor;

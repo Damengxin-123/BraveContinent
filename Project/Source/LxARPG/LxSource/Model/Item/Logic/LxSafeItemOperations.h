@@ -7,7 +7,7 @@
 
 class ULxItemBase;
 class ULxItemSlotData;
-class ULxCharacterBackpackModule;
+class ULxCharacterDataTransactionComponent;
 struct FLxItemQuote;
 
 /** 安全提取的待提交凭证；来源仍保留完整物品，取消不会改变任何容器。 */
@@ -50,8 +50,28 @@ public:
 namespace LxSafeItemOperations
 {
 	/** 原子增减一种物品。在背包复验并加锁后写入世界状态，失败则不动背包。 */
-	LXARPG_API bool CommitWorldItemChange(UObject* Owner, ULxCharacterBackpackModule* Backpack,
+	LXARPG_API bool CommitWorldItemChange(UObject* Owner, ULxCharacterDataTransactionComponent* Backpack,
 		const FLxItemQuote& Item, bool bGrant, TFunctionRef<bool()> SaveWorld);
+
+	/** 在完整校验后原子扣除费用，同步通知期间锁定涉及的物品。 */
+	LXARPG_API bool SpendBackpackItems(UObject* OperationOwner, ULxCharacterDataTransactionComponent* Backpack,
+		const TArray<FLxItemQuote>& Costs);
+
+	/** 全部任务奖励能够入包时一次性发放，失败不产生部分奖励。 */
+	LXARPG_API bool GrantBackpackItems(UObject* Owner, ULxCharacterDataTransactionComponent* Backpack,
+		const TArray<FLxItemQuote>& Rewards);
+
+	/** 按背包顺序扣除匹配的可交付物品，再用腾出的空间接收整批奖励。 */
+	LXARPG_API bool ExchangeBackpackRewards(UObject* Owner, ULxCharacterDataTransactionComponent* Backpack,
+		const TArray<FLxItemQuote>& Rewards, int32 CostCount, TFunctionRef<bool(FGameplayTag)> MatchesCost);
+
+	/** 在虚拟背包中试算配方，支持用扣除材料后空出的格子接收产出。 */
+	LXARPG_API bool CanExchangeBackpackItems(UObject* OperationOwner, ULxCharacterDataTransactionComponent* Backpack,
+		const TArray<FLxItemQuote>& Costs, const FLxItemQuote& Reward);
+
+	/** 权威端一次提交材料、金币与产出，任一项失败时背包保持原状。 */
+	LXARPG_API bool ExchangeBackpackItems(UObject* OperationOwner, ULxCharacterDataTransactionComponent* Backpack,
+		const TArray<FLxItemQuote>& Costs, const FLxItemQuote& Reward);
 
 	/** 查询容器是否正在提交或发布安全操作结果，写接口据此拒绝通知回调中的重入。 */
 	LXARPG_API bool IsContainerBusy(const UObject* Container);
@@ -91,22 +111,6 @@ namespace LxSafeItemOperations
 
 	/** 只向独立合法空格拆分，当前操作跳过合并，后续仍使用普通堆叠规则。 */
 	LXARPG_API bool Split(ULxItemSlotData* SourceSlot, const TArray<TObjectPtr<ULxItemSlotData>>& Slots, int32 Count, FText& OutReason);
-
-	/** 在完整校验后原子扣除费用，同步通知期间锁定涉及的物品。 */
-	LXARPG_API bool SpendBackpackItems(UObject* OperationOwner, ULxCharacterBackpackModule* Backpack,
-		const TArray<FLxItemQuote>& Costs);
-
-	/** 全部任务奖励能够入包时一次性发放，失败不产生部分奖励。 */
-	LXARPG_API bool GrantBackpackItems(UObject* Owner, ULxCharacterBackpackModule* Backpack,
-		const TArray<FLxItemQuote>& Rewards);
-
-	/** 在虚拟背包中试算配方，支持用扣除材料后空出的格子接收产出。 */
-	LXARPG_API bool CanExchangeBackpackItems(UObject* OperationOwner, ULxCharacterBackpackModule* Backpack,
-		const TArray<FLxItemQuote>& Costs, const FLxItemQuote& Reward);
-
-	/** 权威端一次提交材料、金币与产出，任一项失败时背包保持原状。 */
-	LXARPG_API bool ExchangeBackpackItems(UObject* OperationOwner, ULxCharacterBackpackModule* Backpack,
-		const TArray<FLxItemQuote>& Costs, const FLxItemQuote& Reward);
 
 	/** 取消未提交的转移，保留来源全部数据。 */
 	LXARPG_API void Cancel(ULxItemTransferTicket* Ticket);

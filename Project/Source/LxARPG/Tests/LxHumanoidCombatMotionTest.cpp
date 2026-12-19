@@ -1,10 +1,18 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterMovementControlComponent.h"
+#include "LxARPG/Tests/Support/LxCharacterTestAccess.h"
+#include "LxARPG/LxSource/Model/PlayerControl/Logic/LxPlayerControlComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterMovementManagementComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterCombatManagementComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxManagedArrow.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "Misc/ScopeExit.h"
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
-#include "LxSource/Model/Item/EquipmentVisual/LxBowArrow.h"
-#include "LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
+#include "LxSource/Systems/SaveSystem/LxCharacterSaveComponent.h"
+#include "LxSource/UI/ShortcutBar/LxShortcutBarWidget.h"
+#include "LxSource/UI/ItemGrid/LxItemGridWidget.h"
 #include "AIController.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/StaticMesh.h"
@@ -17,21 +25,14 @@
 #include "LxSource/UI/Manager/LxUIManager.h"
 #include "LxSource/Model/Item/DataType/Skill/LxSkillItem.h"
 #include "LxSource/Model/Input/DataType/LxInputActionConfig.h"
-#include "LxSource/Model/Skill/Logic/Skill/LxSkillCastComponent.h"
 #include "GameFramework/RootMotionSource.h"
 #include "GameFramework/WorldSettings.h"
 #include "LxSource/Player/Characters/LxBaseCharacter.h"
 #include "LxSource/Player/Characters/LxPlayerCharacter.h"
 #include "LxSource/Model/PlayerControl/Logic/LxPlayerAimModule.h"
-#include "LxSource/Model/Combat/Logic/LxCharacterCombatComponent.h"
-#include "LxSource/Model/BehaviorControl/LxCharacterBehaviorControlComponent.h"
-#include "LxSource/Model/Effect/Logic/LxCharacterEffectProcessComponent.h"
 #include "LxSource/Player/Characters/LxTrainingDummyCharacter.h"
-#include "LxSource/Model/Animation/Logic/LxCharacterAnimationProcessComponent.h"
-#include "LxSource/Model/Item/EquipmentVisual/LxEquipmentVisualComponent.h"
 #include "LxSource/Model/Item/DataType/Equipment/LxEquipment.h"
 #include "LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
-#include "LxSource/Model/Item/Logic/LxCharacterEquipmentComponent.h"
 #include "LxSource/Systems/DatabaseSystem/LxCharacterRaceConfig.h"
 #include "LxSource/Systems/DatabaseSystem/LxGameDataTablesManager.h"
 
@@ -67,8 +68,8 @@ bool FLxHumanoidCombatMotionTest::RunTest(const FString& Parameters)
         Mesh->SetCollisionProfileName(TEXT("BlockAll"));
     };
     Box(FVector(0, 0, -0.50), FVector(20, 12, 1));
-    auto* Class = LoadClass<ALxBaseCharacter>(nullptr, TEXT("/Game/项目内容/功能资产/角色资产/玩家角色资产/通用人形/人形冒险者.人形冒险者_C"));
-    if (!TestNotNull(TEXT("正式可玩角色"), Class)) return false;
+    auto* Class = LoadClass<ALxBaseCharacter>(nullptr, TEXT("/Game/项目内容/测试资产/架构测试/角色/测试角色.测试角色_C"));
+    if (!TestNotNull(TEXT("人类男性派生测试角色"), Class)) return false;
     auto* Hero = World->SpawnActor<ALxBaseCharacter>(Class, FVector(0, 0, 105), FRotator::ZeroRotator);
     auto* Dummy = World->SpawnActor<ALxTrainingDummyCharacter>(FVector(100, 0, 105), FRotator::ZeroRotator);
     if (!TestNotNull(TEXT("冒险者"), Hero) || !TestNotNull(TEXT("木桩"), Dummy)) return false;
@@ -79,28 +80,34 @@ bool FLxHumanoidCombatMotionTest::RunTest(const FString& Parameters)
     auto* Move = Hero->GetCharacterMovement();
     World->SpawnActor<AAIController>()->Possess(Hero);
     Move->SetMovementMode(MOVE_Walking);
-    auto* Actions = Hero->FindComponentByClass<ULxEquipmentVisualComponent>();
+    auto* Actions = Hero->FindComponentByClass<ULxCharacterDataTransactionComponent>();
     if (!TestNotNull(TEXT("动作组件"), Actions)) return false;
     /** 固定帧长推进移动、骨骼、动画通知和真实伤害结算。 */
-    auto* Behavior = Hero->GetCharacterBehaviorControlComponent();
-    auto Step = [World, Hero, Move, Actions, Behavior](int32 Frames, bool bTickBehavior = false)
+    auto* Behavior = Hero->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+    auto Step = [World, Hero, Move, Actions, Behavior](int32 Frames, bool bTickControl = false)
     {
         for (int32 Index = 0; Index < Frames; ++Index)
         {
             // 同一编辑器帧内的第二次世界 Tick 会跳过已调度的组件，按游戏内顺序显式推进。
             Move->TickComponent(1.0f / 60.0f, LEVELTICK_All, &Move->PrimaryComponentTick);
-            if (bTickBehavior)
-                Behavior->TickComponent(1.0f / 60.0f, LEVELTICK_All, &Behavior->PrimaryComponentTick);
+            if (bTickControl)
+            {
+                auto* Control = Hero->FindComponentByClass<ULxCharacterMovementControlComponent>();
+                Control->TickComponent(1.0f / 60.0f, LEVELTICK_All, &Control->PrimaryComponentTick);
+            }
+            // 动作与事件按帧推进，不依赖这一步是否模拟控制输入。
+            auto* Motion = Hero->FindComponentByClass<ULxCharacterMovementManagementComponent>();
+            Motion->TickComponent(1.0f / 60.0f, LEVELTICK_All, &Motion->PrimaryComponentTick);
             Hero->GetMesh()->TickAnimation(1.0f / 60.0f, false);
             Hero->GetMesh()->RefreshBoneTransforms();
-            static_cast<UActorComponent*>(Actions)->TickComponent(1.0f / 60.0f, LEVELTICK_All, &Actions->PrimaryComponentTick);
+            static_cast<UActorComponent*>(Hero->FindComponentByClass<ULxCharacterCombatManagementComponent>())->TickComponent(1.0f / 60.0f, LEVELTICK_All, &Hero->FindComponentByClass<ULxCharacterCombatManagementComponent>()->PrimaryComponentTick);
             World->Tick(LEVELTICK_All, 1.0f / 60.0f);
         }
     };
     Step(35);
     AddInfo(FString::Printf(TEXT("角色高度 %.2f 米，移动模式 %s"), Hero->GetActorLocation().Z * 0.01f, *Move->GetMovementName()));
     if (!TestTrue(TEXT("角色已站在测试地面"), Move->IsMovingOnGround())) return false;
-    auto* Animation = Hero->GetCharacterAnimationProcessComponent();
+    auto* Animation = Hero->FindComponentByClass<ULxCharacterDataTransactionComponent>();
     TestFalse(TEXT("空闲时初始为收起状态"), Behavior->IsCombatStanceActive());
     /** 在网格空间比较手腕高度，排除移动和角色位置影响。 */
     auto HandHeight = [Hero](FName Bone) { return Hero->GetMesh()->GetSocketTransform(Bone, RTS_Component).GetLocation().Z * 0.01; };
@@ -117,10 +124,16 @@ bool FLxHumanoidCombatMotionTest::RunTest(const FString& Parameters)
         TestEqual(TEXT("每拳只命中木桩一次"), Dummy->GetRecentDamageHistory().Num(), Index + 1);
         TestFalse(TEXT("拳击结束解锁"), Actions->IsBodyActionBusy());
     }
-    TestTrue(TEXT("点按徒手普攻"), Actions->BeginBasicAttack());
+    // 快捷栏尚未构建时，由输入源驱动战斗，重复绑定不能重复执行。
+    auto* SourceInput = Hero->FindComponentByClass<ULxPlayerControlComponent>();
+    if (!TestNotNull(TEXT("角色输入源"), SourceInput)) return false;
+    Actions->BindPlayerInput(SourceInput);
+    Actions->BindPlayerInput(SourceInput);
+    SourceInput->OnInput.Broadcast(ELxInputActionID::ShortcutUse, FLxInputValue(true));
+    TestTrue(TEXT("无界面点按徒手普攻"), Actions->GetCombatAction().Id.IsValid());
     const FGuid TapId = Animation->GetCurrentActionAnimationSignal().CastId;
     TestEqual(TEXT("每次按下从左拳开始"), Animation->GetCurrentActionAnimationSignal().AnimationType, ELxCharacterMotionType::LeftPunch);
-    Actions->EndBasicAttack();
+    SourceInput->OnInput.Broadcast(ELxInputActionID::ShortcutUse, FLxInputValue(false));
     TestEqual(TEXT("点按松开不打断当前拳"), Animation->GetCurrentActionAnimationSignal().CastId, TapId);
     Step(85);
     TestEqual(TEXT("点按只命中一次"), Dummy->GetRecentDamageHistory().Num(), 3);
@@ -240,7 +253,7 @@ bool FLxHumanoidCombatMotionTest::RunTest(const FString& Parameters)
     // 通过原技能动作入口检查新挥击与举盾的通知编号和实际播放顺序。
     FGuid ExpectedId;
     TArray<FName> Marks;
-    const FDelegateHandle Handle = Animation->OnAnimationEvent.AddLambda([&](const FLxCharacterAnimationEvent& Event)
+    const FDelegateHandle Handle = Animation->OnMotionNotify.AddLambda([&](const FLxCharacterAnimationEvent& Event)
     {
         if (Event.CastId == ExpectedId) Marks.Add(Event.NotifyName);
     });
@@ -248,31 +261,31 @@ bool FLxHumanoidCombatMotionTest::RunTest(const FString& Parameters)
     {
         ExpectedId = FGuid::NewGuid();
         Marks.Reset();
-        Hero->GetCharacterCombatComponent()->RequestPlaySkillActionAnimation(ExpectedId, FGameplayTag::RequestGameplayTag(FName(Skill)), ELxCharacterMotionType::Attack);
+        Actions->BeginCastMotion(ExpectedId, FGameplayTag::RequestGameplayTag(FName(Skill)), ELxCharacterMotionType::Attack);
         Step(84);
         TestTrue(TEXT("武器技能按序收到同次挥击的开始和结束通知"),
             Marks.Contains(TEXT("近战开始")) && Marks.IndexOfByKey(FName(TEXT("近战结束"))) > Marks.IndexOfByKey(FName(TEXT("近战开始"))));
-        Hero->GetCharacterCombatComponent()->RequestStopSkillActionAnimation();
+        Actions->EndCastMotion(ExpectedId);
     }
     ExpectedId = FGuid::NewGuid();
     Marks.Reset();
-    Hero->GetCharacterCombatComponent()->RequestPlaySkillActionAnimation(ExpectedId, FGameplayTag(), ELxCharacterMotionType::Defend);
+    Actions->BeginCastMotion(ExpectedId, FGameplayTag(), ELxCharacterMotionType::Defend);
     Step(34);
     TestTrue(TEXT("举盾播放到格挡保持标记"), Marks.Contains(TEXT("格挡保持")));
-    Hero->GetCharacterCombatComponent()->RequestStopSkillActionAnimation();
-    Animation->OnAnimationEvent.Remove(Handle);
+    Actions->EndCastMotion(ExpectedId);
+    Animation->OnMotionNotify.Remove(Handle);
     FLxEffectPackage Hit;
     Hit.SourceContext.SourceActor = Dummy;
     Hit.DamageEffects.AddDefaulted_GetRef().DamageValue = 8.0f;
     FLxDamageReceiveResult Result;
-    Hero->GetCharacterEffectProcessComponent()->ReceiveIncomingEffectPackage(Hit, Result, true);
+    Hero->FindComponentByClass<ULxCharacterDataTransactionComponent>()->ReceiveIncomingEffectPackage(Hit, Result, true);
     TestEqual(TEXT("普通承伤进入受击动作"), Animation->GetCurrentActionAnimationSignal().AnimationType, ELxCharacterMotionType::Hurt);
     Step(35);
     const FVector StationaryHurtFoot = BonePose(TEXT("foot_l")).GetLocation();
     Step(70);
 
     const FTransform BeforeHurtMove = Hero->GetActorTransform();
-    Hero->GetCharacterEffectProcessComponent()->ReceiveIncomingEffectPackage(Hit, Result, true);
+    Hero->FindComponentByClass<ULxCharacterDataTransactionComponent>()->ReceiveIncomingEffectPackage(Hit, Result, true);
     const FGuid HurtId = Animation->GetCurrentActionAnimationSignal().CastId;
     Step(8);
     /** 每帧输入侧移，复现受击已经开始后再按住移动。 */
@@ -299,21 +312,38 @@ bool FLxHumanoidCombatMotionTest::RunTest(const FString& Parameters)
     Hero->SetActorTransform(BeforeHurtMove, false, nullptr, ETeleportType::TeleportPhysics);
     Behavior->RefreshBaseBehaviorState();
 
-    auto* Equipment = Hero->GetCharacterEquipmentComponent();
+    auto* Equipment = Hero->FindComponentByClass<ULxCharacterDataTransactionComponent>();
     const FGameplayTag BowTag = FGameplayTag::RequestGameplayTag(TEXT("物品.装备.猎弓"));
     const FLxItemQuote ArrowQuote(FGameplayTag::RequestGameplayTag(TEXT("物品.材料.箭矢")), 1);
     auto* Bow = Cast<ULxEquipment>(ULxItemBase::CreateItemObject(Hero, FLxItemQuote(BowTag, 1)));
     if (!TestNotNull(TEXT("加载猎弓"), Bow) || Equipment->GetEquipmentSlots().IsEmpty()) return false;
     ULxItemSlotData* WeaponSlot = Equipment->GetEquipmentSlots()[0];
     if (!TestTrue(TEXT("装备猎弓"), Equipment->SetEquipmentItem(WeaponSlot, Bow))) return false;
-    auto* Bag = Hero->GetCharacterDataTransferComponent();
-    if (!TestTrue(TEXT("箭矢放入背包"), Bag->AddItemListToBackpack({ArrowQuote}))) return false;
-    Actions->BeginBasicAttack();
+    auto* Bag = Hero->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+    if (!TestTrue(TEXT("箭矢放入背包"), Bag->AddItemList({FLxItemQuote(ArrowQuote.ItemIDTag, 2)}))) return false;
+    auto* Bar = NewObject<ULxShortcutBarWidget>(World);
+    auto* Grid = NewObject<ULxItemGridWidget>(Bar);
+    Bar->UpdateUIComponents(Bag);
+    Grid->UpdateUIComponents(Bag);
+    if (!Bar->BindShortcutItemGridInput(Grid, ELxInputActionID::Shortcut1)) return false;
+    auto* Save = Hero->FindComponentByClass<ULxCharacterSaveComponent>();
+    if (!TestNotNull(TEXT("玩家快捷槽持有者"), Save)) return false;
+    auto* Slot = Save->GetShortcutSlot(1);
+    TArray<ULxItemSlotData*> BackpackSlots;
+    Bag->GetAllBackpackItems(BackpackSlots);
+    auto* Source = BackpackSlots.FindByPredicate([&](ULxItemSlotData* Entry)
+    {
+        return Entry && Entry->IsValid() && Entry->GetItem()->ItemIDTag() == ArrowQuote.ItemIDTag;
+    });
+    if (!Source || Slot->ItemEnterToThis(*Source) != ELxItemSlotDropResult::EnterSuccess) return false;
+    if (!TestTrue(TEXT("快捷格已绑定背包箭矢"), Grid->GetCurrentItem() == (*Source)->GetItem())) return false;
+    Bar->HandleInputValue(ELxInputActionID::Shortcut1, FLxInputValue(true));
+    Bar->HandleInputValue(ELxInputActionID::ShortcutUse, FLxInputValue(true));
     Step(80);
     TestEqual(TEXT("长按达到满弦"), Actions->GetBowDraw(), 1.00f);
     FVector Nock;
     if (!TestTrue(TEXT("弓梢插槽有效并可计算搭箭点"), Actions->GetBowNock(Nock))) return false;
-    const auto* ArrowTemplate = CastChecked<UStaticMeshComponent>(GetDefault<ALxBowArrow>()->GetRootComponent());
+    const auto* ArrowTemplate = CastChecked<UStaticMeshComponent>(GetDefault<ALxManagedArrow>()->GetRootComponent());
     TInlineComponentArray<UStaticMeshComponent*> Meshes(Hero);
     UStaticMeshComponent* HeldArrow = nullptr;
     for (auto* Mesh : Meshes)
@@ -321,20 +351,27 @@ bool FLxHumanoidCombatMotionTest::RunTest(const FString& Parameters)
     if (!TestNotNull(TEXT("满弦显示羽箭"), HeldArrow)) return false;
     const FVector Tail(HeldArrow->GetStaticMesh()->GetBoundingBox().Min.X, 0.00, 0.00);
     TestTrue(TEXT("箭尾贴合弦上搭箭点"), HeldArrow->GetComponentTransform().TransformPosition(Tail).Equals(Nock, 0.10));
-    Actions->ServerCancelHeldAttack();
-    TestFalse(TEXT("取消拉弦未发射"), bool(TActorIterator<ALxBowArrow>(World)));
-    Actions->BeginBasicAttack();
+    const auto* BowDefinition = Bow->EquipmentInformation().VisualDefinition.LoadSynchronous();
+    const FVector Rest = Actions->GetSlotMesh(0)->GetComponentTransform().TransformPosition(BowDefinition->BowRestMeters * 100.00);
+    const FVector Tip = HeldArrow->GetComponentTransform().TransformPosition(FVector(HeldArrow->GetStaticMesh()->GetBoundingBox().Max.X, 0.00, 0.00));
+    TestTrue(TEXT("满弦时箭杆经过弓身承箭点"), FMath::PointDistToSegment(Rest, Nock, Tip) < 0.10);
+    Bar->CancelShortcutUse();
+    TestFalse(TEXT("取消拉弦未发射"), bool(TActorIterator<ALxManagedArrow>(World)));
+    Bar->HandleInputValue(ELxInputActionID::ShortcutUse, FLxInputValue(true));
     Step(10);
     TestTrue(TEXT("短按得到部分拉弦"), Actions->GetBowDraw() > 0.00f && Actions->GetBowDraw() < 1.00f);
-    Actions->EndBasicAttack();
-    TestTrue(TEXT("松开发射实体箭"), bool(TActorIterator<ALxBowArrow>(World)));
-    TestFalse(TEXT("射出后唯一的箭已扣除"), Bag->RemoveItemListFromBackpack({ArrowQuote}));
+    Bar->HandleInputValue(ELxInputActionID::ShortcutUse, FLxInputValue(false));
+    TestTrue(TEXT("松开发射实体箭"), bool(TActorIterator<ALxManagedArrow>(World)));
+    TestTrue(TEXT("射出后快捷格和背包同步剩余一支箭"), Grid->GetCurrentItem() && Grid->GetCurrentItem() == (*Source)->GetItem() && Grid->GetCurrentItem()->ItemCount() == 1);
+    TestTrue(TEXT("扣除最后一支箭"), Bag->RemoveItemList({ArrowQuote}));
+    TestTrue(TEXT("用尽后快捷格清空"), !Slot->GetItem() && !Grid->ItemIsVaild());
+    TestFalse(TEXT("用尽后不能再次扣除"), Bag->RemoveItemList({ArrowQuote}));
     Step(100, true);
     Actions->SetMagicArrowHeld(true);
     Step(20);
     TestTrue(TEXT("魔力箭搭弦时使用专用材质"), HeldArrow->IsVisible() && HeldArrow->GetMaterial(0) != ArrowTemplate->GetMaterial(0));
     Actions->SetMagicArrowHeld(false);
-    TestTrue(TEXT("无实体弹药可释放魔力箭"), bool(TActorIterator<ALxBowArrow>(World)));
+    TestTrue(TEXT("无实体弹药可释放魔力箭"), bool(TActorIterator<ALxManagedArrow>(World)));
     Step(120, true);
     TestFalse(TEXT("射击收势后动作通道已释放"), Animation->GetCurrentActionAnimationSignal().CastId.IsValid());
     const FGameplayTag HammerTag = FGameplayTag::RequestGameplayTag(TEXT("物品.装备.武器.战锤.雷鸣战锤"));
@@ -385,15 +422,16 @@ bool FLxHumanoidCombatMotionTest::RunTest(const FString& Parameters)
     if (!TestTrue(TEXT("装备蓝晶法杖"), Equip(0, TEXT("物品.装备.武器.法杖.单手法杖.蓝晶法杖")))) return false;
     auto* Staff = Actions->GetSlotMesh(0);
     auto* PlayerHero = Cast<ALxPlayerCharacter>(Hero);
-    auto* Aim = PlayerHero ? PlayerHero->GetPlayerAimComponent() : nullptr;
+    auto* Aim = PlayerHero ? FLxCharacterTestAccess::Aim(PlayerHero) : nullptr;
     if (!TestNotNull(TEXT("法杖实体模型"), Staff) || !TestNotNull(TEXT("玩家瞄准模块"), Aim)) return false;
     TestEqual(TEXT("脱战时法杖背挂"), Staff->GetAttachSocketName(), StowedSocket);
     Aim->SetAiming(true);
     TestFalse(TEXT("非本地玩家无法开启瞄准镜头"), Aim->IsAiming());
-    auto* Fireball = Cast<ULxSkillItem>(ULxItemBase::CreateItemObject(Hero, FLxItemQuote(
-        FGameplayTag::RequestGameplayTag(TEXT("物品.技能.投射物.火球术")), 1)));
+    const auto FireId = FGameplayTag::RequestGameplayTag(TEXT("物品.技能.投射物.火球术"));
+            Actions->AddSkillItemsByTagID({FireId});
+            auto* Fireball = Actions->FindSkillItemByTagID(FireId);
     if (!TestNotNull(TEXT("火球术技能物品"), Fireball)) return false;
-    auto* Casting = Hero->GetSkillCastComponent();
+    auto* Casting = Hero->FindComponentByClass<ULxCharacterDataTransactionComponent>();
     const float NormalArm = PlayerHero->GetCameraBoom()->TargetArmLength;
     if (!TestTrue(TEXT("按住远程火球术"), Casting->StartHeldSkillItem(Fireball, Aim->MakeAimSkillCastContext(Fireball)))) return false;
     Aim->TickModule(0.03f);
@@ -419,7 +457,7 @@ bool FLxHumanoidCombatMotionTest::RunTest(const FString& Parameters)
     auto* Hud = NewObject<ULxUIManager>(World, HudClass);
     Hud->Initialize();
     const auto HudSlate = Hud->TakeWidget();
-    Hud->UpdateUIComponents(Hero->GetCharacterDataTransferComponent());
+    Hud->UpdateUIComponents(Hero->FindComponentByClass<ULxCharacterDataTransactionComponent>());
     auto* HudLayer = Cast<UUserWidget>(Hud->GetWidgetFromName(TEXT("HUD布局")));
     auto* Reticle = HudLayer ? HudLayer->GetWidgetFromName(TEXT("瞄准界面")) : nullptr;
     if (!TestNotNull(TEXT("正式 HUD 的瞄准界面"), Reticle)) return false;

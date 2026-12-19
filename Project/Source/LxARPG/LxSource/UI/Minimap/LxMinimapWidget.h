@@ -83,7 +83,7 @@ public:
     bool ShouldShowMarker(const FLxMinimapMarker& Marker) const;
 
     /** HUD角色上下文变化时刷新，任务筛选始终使用当前受控角色。 */
-    virtual void UpdateUIComponents(ULxCharacterDataTransferComponent* Component) override;
+    virtual void UpdateUIComponents(ULxCharacterDataTransactionComponent* Component) override;
 
 protected:
     /** 在蓝图设计器中也预览圆形底图和地图中心。 */

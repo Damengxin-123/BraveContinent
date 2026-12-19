@@ -371,34 +371,7 @@ void UBCCharacterPanelWidget::ReconcileRows(const TArray<FBCCharacterPanelRow>& 
 
 void UBCCharacterPanelWidget::RefreshView()
 {
-	bDataDirty = false;
-	const FText PageName = StaticEnum<EBCCharacterPage>()->GetDisplayNameTextByValue(static_cast<int64>(CurrentPage));
-	if (PageTitle) PageTitle->SetText(FText::FromString(TEXT("角色 · ") + PageName.ToString()));
-	FString Summary = TEXT("等待角色数据");
-	if (ABCCharacter* Character = ObservedCharacter.Get())
-	{
-		const FBCCharacterSnapshot Snapshot = Character->GetSnapshot();
-		Summary = FString::Printf(TEXT("%s   生命 %.2f / %.2f   法力 %.2f / %.2f   体力 %.2f / %.2f"),
-			*Snapshot.CharacterName.ToString(), Snapshot.Health, Snapshot.MaxHealth, Snapshot.Mana, Snapshot.MaxMana, Snapshot.Stamina, Snapshot.MaxStamina);
-		if (CurrentPage == EBCCharacterPage::Backpack)
-		{
-			const TArray<FBCItemStack> Items = Character->GetContent()->GetItems();
-			const int32 Used = Items.FilterByPredicate([](const FBCItemStack& Item) { return Item.EquippedSlot == EBCEquipmentSlot::None; }).Num();
-			Summary += FString::Printf(TEXT("\n背包 %d / %d 格 · 已穿戴物品见装备页"), Used, Character->GetContent()->GetBackpackCapacity());
-		}
-		if (CurrentPage == EBCCharacterPage::Skills) Summary += TEXT("\n敌对技能使用前方最近有效目标；释放后可关闭窗口继续行动。");
-		if (!Snapshot.bAlive) Summary += TEXT("\n角色已死亡，当前只能查看数据。");
-	}
-	if (SummaryText) SummaryText->SetText(FText::FromString(Summary));
-	ReconcileRows(BuildRows());
-	if (EmptyText)
-	{
-		EmptyText->SetVisibility(CurrentRows.IsEmpty() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-		EmptyText->SetText(FText::FromString(ObservedCharacter.IsValid() ? TEXT("当前没有可显示的内容。") : TEXT("当前未控制角色。")));
-	}
-	const TArray<UButton*> Tabs = {BackpackTab, EquipmentTab, AttributesTab, BuffsTab, SkillsTab, ProfessionsTab};
-	for (int32 Index = 0; Index < Tabs.Num(); ++Index)
-		if (Tabs[Index]) Tabs[Index]->SetBackgroundColor(Index == static_cast<int32>(CurrentPage) ? FLinearColor(0.10f, 0.45f, 0.62f) : FLinearColor(0.12f, 0.18f, 0.23f));
+	RequestUIRefresh();
 }
 
 FBCOperationResult UBCCharacterPanelWidget::ExecuteRowAction(FName Key, EBCPanelAction Action, int32 ExpectedBindingVersion)
@@ -497,4 +470,37 @@ void UBCCharacterPanelWidget::NativeDestruct()
 	for (UButton* Button : {BackpackTab.Get(), EquipmentTab.Get(), AttributesTab.Get(), BuffsTab.Get(), SkillsTab.Get(), ProfessionsTab.Get(), CloseButton.Get()})
 		if (Button) Button->OnClicked.RemoveAll(this);
 	Super::NativeDestruct();
+}
+
+void UBCCharacterPanelWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	bDataDirty = false;
+	const FText PageName = StaticEnum<EBCCharacterPage>()->GetDisplayNameTextByValue(static_cast<int64>(CurrentPage));
+	if (PageTitle) PageTitle->SetText(FText::FromString(TEXT("角色 · ") + PageName.ToString()));
+	FString Summary = TEXT("等待角色数据");
+	if (ABCCharacter* Character = ObservedCharacter.Get())
+	{
+		const FBCCharacterSnapshot Snapshot = Character->GetSnapshot();
+		Summary = FString::Printf(TEXT("%s   生命 %.2f / %.2f   法力 %.2f / %.2f   体力 %.2f / %.2f"),
+			*Snapshot.CharacterName.ToString(), Snapshot.Health, Snapshot.MaxHealth, Snapshot.Mana, Snapshot.MaxMana, Snapshot.Stamina, Snapshot.MaxStamina);
+		if (CurrentPage == EBCCharacterPage::Backpack)
+		{
+			const TArray<FBCItemStack> Items = Character->GetContent()->GetItems();
+			const int32 Used = Items.FilterByPredicate([](const FBCItemStack& Item) { return Item.EquippedSlot == EBCEquipmentSlot::None; }).Num();
+			Summary += FString::Printf(TEXT("\n背包 %d / %d 格 · 已穿戴物品见装备页"), Used, Character->GetContent()->GetBackpackCapacity());
+		}
+		if (CurrentPage == EBCCharacterPage::Skills) Summary += TEXT("\n敌对技能使用前方最近有效目标；释放后可关闭窗口继续行动。");
+		if (!Snapshot.bAlive) Summary += TEXT("\n角色已死亡，当前只能查看数据。");
+	}
+	if (SummaryText) SummaryText->SetText(FText::FromString(Summary));
+	ReconcileRows(BuildRows());
+	if (EmptyText)
+	{
+		EmptyText->SetVisibility(CurrentRows.IsEmpty() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		EmptyText->SetText(FText::FromString(ObservedCharacter.IsValid() ? TEXT("当前没有可显示的内容。") : TEXT("当前未控制角色。")));
+	}
+	const TArray<UButton*> Tabs = {BackpackTab, EquipmentTab, AttributesTab, BuffsTab, SkillsTab, ProfessionsTab};
+	for (int32 Index = 0; Index < Tabs.Num(); ++Index)
+		if (Tabs[Index]) Tabs[Index]->SetBackgroundColor(Index == static_cast<int32>(CurrentPage) ? FLinearColor(0.10f, 0.45f, 0.62f) : FLinearColor(0.12f, 0.18f, 0.23f));
 }

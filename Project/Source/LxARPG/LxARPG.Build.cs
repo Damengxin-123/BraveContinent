@@ -12,12 +12,16 @@ public class LxARPG : ModuleRules
         PublicIncludePaths.Add(Path.GetFullPath(Path.Combine(ModuleDirectory, "..")));
         PublicDependencyModuleNames.AddRange(new[] {
             "Core", "CoreUObject", "Engine", "OnlineSubsystem", "OnlineSubsystemUtils",
-            "Niagara", "AnimGraphRuntime", "InputCore", "EnhancedInput", "UMG", "HeadMountedDisplay", "Slate", "SlateCore",
+            "Niagara", "CascadeRuntime", "AnimGraphRuntime", "InputCore", "EnhancedInput", "UMG", "HeadMountedDisplay", "Slate", "SlateCore",
             "Json", "JsonUtilities", "HTTP", "GameplayTags", "DeveloperSettings", "ModularGameplay", "AIModule", "NavigationSystem",
             "CoastalRoad", "ProceduralMeshComponent", "Water", "RHI", "RenderCore", "Landscape"
         });
 
         PrivateDependencyModuleNames.AddRange(new[] { "PhysicsCore", "IKRig", "Sockets" });
+        // 专用服务器及其他平台无需链接 NVIDIA 渲染模块。
+        bool bWithDLSS = Target.Platform == UnrealTargetPlatform.Win64 && Target.Type != TargetType.Server;
+        PrivateDefinitions.Add("WITH_LX_DLSS=" + (bWithDLSS ? "1" : "0"));
+        if (bWithDLSS) PrivateDependencyModuleNames.Add("DLSSBlueprint");
         if (Target.bBuildEditor) PrivateDependencyModuleNames.Add("AssetRegistry");
     }
 }

@@ -7,7 +7,7 @@
 #include "LxARPG/LxSource/Systems/SaveSystem/LxItemSaveData.h"
 #include "LxTreasureChestInteractionComponent.generated.h"
 
-class ULxCharacterBackpackModule;
+class ULxCharacterDataTransactionComponent;
 class ULxItemBase;
 class ULxItemSlotData;
 class ULxItemTransferTicket;
@@ -27,6 +27,14 @@ struct FLxChestSearchSnapshot
 	/** 服务器已经展示的格子数。 */
 	UPROPERTY()
 	int32 RevealedSlots = 0;
+
+	/** 当前格开始搜索的服务器世界时间（秒）。 */
+	UPROPERTY()
+	double SearchStartTime = 0.0;
+
+	/** 当前格的搜索时长（秒），零表示尚未开始。 */
+	UPROPERTY()
+	float SearchDuration = 0.f;
 
 	/** 格子按搜索顺序排列，并保留已取走和未发现的位置。 */
 	UPROPERTY()
@@ -86,6 +94,9 @@ public:
 	/** 已经搜索的格子数。 */
 	int32 GetRevealedSlotCount() const { return RevealedSlotCount; }
 
+	/** 根据服务端计时计算当前格的显示进度；无活动搜索时返回负值。 */
+	float GetSearchProgress() const;
+
 	/** 是否仍在等首个库存快照或逐格搜索。 */
 	bool HasPendingSearch() const { return !bTreasureChestInitialized || RevealedSlotCount < GetChestSlotCount(); }
 
@@ -103,7 +114,7 @@ public:
 
 	ULxItemSlotData* GetTreasureChestSlotAt(int32 SlotIndex) const;
 
-	bool MoveTreasureChestSlotToBackpack(ULxCharacterBackpackModule* BackpackComponent, int32 TreasureChestSlotIndex, int32 BackpackSlotIndex);
+	bool MoveTreasureChestSlotToBackpack(ULxCharacterDataTransactionComponent* BackpackComponent, int32 TreasureChestSlotIndex, int32 BackpackSlotIndex);
 
 	/** 只读建立宝箱取出凭证，接收成功前不减少或移除原物品。 */
 	UFUNCTION(BlueprintCallable, Category="交互|宝箱|安全操作", DisplayName="安全提取宝箱物品")
@@ -175,6 +186,10 @@ private:
 	bool bChestBroken = false;
 	/** 与宝箱槽位关联的地面掉落对象；宝箱存档拥有对应物品。 */
 	TArray<TWeakObjectPtr<ALxGroundLootActor>> BrokenLootActors;
+	/** 宝箱读档、复位或退出时递增，令旧槽位对应的排队请求失效。 */
+	uint32 BrokenLootRevision = 0;
+	/** 当前宝箱批次尚未执行的掉落数量。 */
+	int32 QueuedBrokenLootCount = 0;
 	/** 为尚未领取的幸存物品生成地面拾取对象。 */
 	void SpawnBrokenLoot(bool bPlaySound);
 	/** 更换库存之前移除旧掉落，防止读档或换树后重复拾取。 */

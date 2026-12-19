@@ -8,8 +8,7 @@
 #include "LxElementAbnormalAttachSkillUnitActor.generated.h"
 
 class UNiagaraComponent;
-class ULxCharacterBuffModule;
-class ULxCharacterStateAttributeObject;
+class ULxCharacterDataTransactionComponent;
 
 /** 消费前置命中结果的元素异常依附单元：内部判定概率，成功维持效果，失败立即销毁。 */
 UCLASS(Blueprintable, BlueprintType, DisplayName="元素异常依附技能单元")
@@ -26,6 +25,9 @@ public:
 	/** 激活前设置异常参数；每个实例只能尝试生效一次。 */
 	UFUNCTION(BlueprintCallable, Category="技能单元|元素异常", DisplayName="初始化元素异常参数")
 	void InitializeElementAbnormalParameters(const FLxSkillElementAbnormalSpec& InSpec);
+
+	/** 驱散由此单元追加给指定目标的异常，停止对应的持续伤害和表现。 */
+	void DispelIfAffects(AActor* Target, const FGameplayTagContainer& DispelTags);
 
 protected:
 	/** 目标来自前置命中结果，不检测自身表现组件的重叠。 */
@@ -96,11 +98,8 @@ private:
 	UPROPERTY(Transient, VisibleInstanceOnly, meta=(DisplayName="异常效果来源", Category="技能单元|元素异常"))
 	FLxEffectSourceContext AppliedSource;
 
-	/** 保留目标状态组件的弱引用，便于目标结束生命周期时清理。 */
-	TWeakObjectPtr<ULxCharacterStateAttributeObject> AppliedStateComponent;
-
-	/** 保留目标 Buff 模块的弱引用，清理不依赖释放者仍然存在。 */
-	TWeakObjectPtr<ULxCharacterBuffModule> AppliedBuffModule;
+	/** 状态与 Buff 共用施加时的目标事务接口，清理时不依赖施法者。 */
+	TWeakObjectPtr<ULxCharacterDataTransactionComponent> AppliedTransaction;
 
 	/** 服务端已经执行过本实例的首次激活尝试。 */
 	bool bActivationAttempted = false;

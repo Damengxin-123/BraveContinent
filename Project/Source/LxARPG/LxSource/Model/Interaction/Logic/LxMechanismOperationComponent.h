@@ -1,9 +1,11 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Engine/EngineTypes.h"
 #include "LxMechanismOperationComponent.generated.h"
 
 class USceneComponent;
+class UPrimitiveComponent;
 class USoundBase;
 class UAudioComponent;
 
@@ -24,6 +26,12 @@ struct FLxMechanismRotationTask
  float Elapsed = 0;
  /** 随动画停止的空间音效实例。 */
  TWeakObjectPtr<UAudioComponent> Audio;
+ /** 仅暂停活动扇的物理碰撞，保留独立的交互范围。 */
+ TWeakObjectPtr<UPrimitiveComponent> Leaf;
+ /** 运动前的碰撞模式。 */
+ ECollisionEnabled::Type OriginalCollision = ECollisionEnabled::NoCollision;
+ /** 统一清理正常完成、中断和退出时的临时状态。 */
+ void Finish() const;
 };
 
 /** 可复用的机关运行组件，统一控制多个门扇的缓入缓出旋转和音效。 */
@@ -39,6 +47,8 @@ public:
  bool RotateComponent(UPARAM(DisplayName="门组件") USceneComponent* Target,
   UPARAM(DisplayName="旋转前角度") FRotator FromRotation, UPARAM(DisplayName="旋转后角度") FRotator ToRotation,
   UPARAM(DisplayName="旋转时间") float Duration, UPARAM(DisplayName="旋转音效") USoundBase* Sound = nullptr);
+ /** 以当前姿态开合门窗，同向通知去重，反向操作延续碰撞暂停。 */
+ void RotateLeaf(USceneComponent* Hinge, UPrimitiveComponent* Leaf, FRotator ToRotation, float Duration);
  /** 停止指定组件的动画和声音，可选择吸附到目标角度。 */
  UFUNCTION(BlueprintCallable, Category="机关运行|旋转", meta=(DisplayName="停止旋转"))
  void StopRotation(UPARAM(DisplayName="门组件") USceneComponent* Target, UPARAM(DisplayName="到达目标") bool bFinish = false);

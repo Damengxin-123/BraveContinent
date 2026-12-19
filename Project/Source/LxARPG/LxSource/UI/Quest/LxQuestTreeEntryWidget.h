@@ -2,14 +2,14 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/IUserObjectListEntry.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxQuestTreeEntryWidget.generated.h"
 
 class ULxQuestTreeItemData;
 
 /** 任务树复用行，只刷新真实数据和交互状态，大小与布局均由中文子蓝图维护。 */
 UCLASS(Blueprintable, BlueprintType, DisplayName="任务树条目控件")
-class LXARPG_API ULxQuestTreeEntryWidget : public UUserWidget, public IUserObjectListEntry
+class LXARPG_API ULxQuestTreeEntryWidget : public ULxScreenWidget, public IUserObjectListEntry
 {
 	GENERATED_BODY()
 public:

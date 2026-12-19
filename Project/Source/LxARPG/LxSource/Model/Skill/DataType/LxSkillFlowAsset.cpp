@@ -44,8 +44,7 @@ ULxSkillFlowNode::ULxSkillFlowNode()
 
 bool ULxSkillFlowNode::RequiresSummonTarget() const
 {
-	return Kind == ELxSkillFlowNodeKind::CommandSummons && (SummonOrder == ELxSummonOrder::Attack
-		|| SummonOrder == ELxSummonOrder::FightToDeath
+	return Kind == ELxSkillFlowNodeKind::CommandSummons && (SummonOrder == ELxSummonOrder::FightToDeath
 		|| (SummonOrder == ELxSummonOrder::Detonate && DetonateAt == ELxSummonDetonationTarget::Target));
 }
 

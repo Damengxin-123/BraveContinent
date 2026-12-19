@@ -1,4 +1,8 @@
 #include "LxItemGridWidget.h"
+#include "LxARPG/LxSource/Core/Tools/LxString.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxARPG/LxSource/UI/TreasureChest/LxTreasureChestWidget.h"
+#include "Rendering/DrawElements.h"
 #include "LxARPG/LxSource/UI/ItemOperations/LxItemOperationUIRouter.h"
 #include "LxARPG/LxSource/Model/Item/Logic/LxSafeItemOperations.h"
 
@@ -11,13 +15,11 @@
 #include "LxARPG/LxSource/Model/Item/DataType/ConstData/LxItemConstData.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Skill/LxSkillItem.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxTradeContainerInteractionComponent.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxTreasureChestInteractionComponent.h"
 #include "LxARPG/LxSource/Model/Interaction/Logic/LxWarehouseInteractionComponent.h"
 #include "LxARPG/LxSource/Model/PlayerControl/Logic/LxPlayerAimModule.h"
 #include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkill.h"
-#include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkillCastComponent.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
 #include "LxARPG/LxSource/Player/Characters/LxPlayerCharacter.h"
 #include "LxARPG/LxSource/Player/Controllers/LxPlayerController.h"
@@ -39,13 +41,13 @@ namespace
 
 	/** 为技能释放构建上下文；玩家角色优先使用准星瞄准结果，其他角色保持原有通用上下文。 */
 	FLxSkillCastContext MakeSkillCastContextForWidget(const ULxItemGridWidget* Widget,
-		ULxSkillCastModule* SkillCastComponent, UObject* SourceObject)
+		ULxCharacterDataTransactionComponent* SkillCastComponent, UObject* SourceObject)
 	{
 		if (const ALxPlayerCharacter* PlayerCharacter = Widget
 			? Cast<ALxPlayerCharacter>(Widget->GetOwningPlayerPawn())
 			: nullptr)
 		{
-			if (ULxPlayerAimModule* PlayerAimComponent = PlayerCharacter->GetPlayerAimComponent())
+			if (ULxCharacterDataTransactionComponent* PlayerAimComponent = PlayerCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>())
 			{
 				return PlayerAimComponent->MakeAimSkillCastContext(SourceObject);
 			}
@@ -61,6 +63,35 @@ void ULxItemGridWidget::NativeConstruct()
 
 	// 蓝图构造完成后统一刷新，避免初始空槽位错过默认图标设置。
 	BroadcastGridDataChanged();
+}
+
+int32 ULxItemGridWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Clip,
+	FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const
+{
+	Layer = Super::NativePaint(Args, Geometry, Clip, Elements, Layer, Style, bEnabled);
+	if (!bCurrentChestSearch) return Layer;
+	const auto* Chest = Cast<ULxTreasureChestWidget>(ItemOwnerWindow.Get());
+	const float Progress = Chest ? Chest->GetCurrentSearchProgress() : -1.f;
+	if (Progress < 0.f) return Layer;
+	const FVector2f Center = FVector2f(Geometry.GetLocalSize()) * .5f;
+	const float Radius = FMath::Min(Center.X, Center.Y) * .42f;
+	// 从十二点方向起笔，按实际搜索进度绘制金色圆弧。
+	const auto DrawArc = [&](float Fraction, FLinearColor Color)
+	{
+		const int32 Segments = FMath::Max(1, FMath::CeilToInt(48.f * Fraction));
+		TArray<FVector2f> Points;
+		Points.Reserve(Segments + 1);
+		for (int32 Index = 0; Index <= Segments; ++Index)
+		{
+			const float Angle = 2.f * PI * Fraction * Index / Segments - HALF_PI;
+			Points.Add(Center + Radius * FVector2f(FMath::Cos(Angle), FMath::Sin(Angle)));
+		}
+		FSlateDrawElement::MakeLines(Elements, ++Layer, Geometry.ToPaintGeometry(), Points, ESlateDrawEffect::None,
+			Color * Style.GetColorAndOpacityTint(), true, 3.f);
+	};
+	DrawArc(1.f, FLinearColor(.28f,.22f,.14f,.28f));
+	if (Progress > 0.f) DrawArc(Progress, FLinearColor(.85f,.48f,.10f,1.f));
+	return Layer;
 }
 
 void ULxItemGridWidget::NativeOnListItemObjectSet(UObject* ListItemObject)
@@ -79,6 +110,7 @@ void ULxItemGridWidget::NativeOnEntryReleased()
 	FinishRightMouseUse(false);
 	ItemOwnerWindow.Reset();
 	bAwaitingChestSearch = false;
+	if (bCurrentChestSearch) ForceVolatile(false);
 	bCurrentChestSearch = false;
 	SetCurrentSlotDataInternal(nullptr);
 	IUserObjectListEntry::NativeOnEntryReleased();
@@ -334,7 +366,7 @@ bool ULxItemGridWidget::GetEquipmentType(FGameplayTag& OutEquipmentType) const
 
 FText ULxItemGridWidget::GetItemCount() const
 {
-	if (bCurrentChestSearch) return FText::FromString(TEXT("…"));
+	if (bCurrentChestSearch) return FText::GetEmpty();
 	if (bAwaitingChestSearch) return FText::FromString(TEXT("?"));
 	if (bStaticItemPreview) return bShowStaticItemPreviewCount ? FText::AsNumber(StaticItemPreviewCount) : FText::GetEmpty();
 	// 交易格子仅显示图标和稀有度，真实库存数量统一展示在右侧商品详情。
@@ -393,7 +425,7 @@ FReply ULxItemGridWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, c
 		FinishRightMouseUse(false);
 		RightMouseUseSlot = CurrentSlotData;
 		RightMouseUseItem = GetCurrentItem();
-		RightMouseSkillCastComponent = Cast<ULxSkillItem>(RightMouseUseItem) ? GetSkillCastComponent() : nullptr;
+		RightMouseSkillCastComponent = Cast<ULxSkillItem>(RightMouseUseItem) ? ResolveGridTransaction() : nullptr;
 		bStartedRightMouseUse = StartUseItem();
 		if (ULxSkillItem* SkillItem = Cast<ULxSkillItem>(RightMouseUseItem)) RightMouseUseSkill = SkillItem->GetSkillObject();
 		if (!bStartedRightMouseUse || CurrentSlotData != RightMouseUseSlot || GetCurrentItem() != RightMouseUseItem)
@@ -444,7 +476,7 @@ void ULxItemGridWidget::FinishRightMouseUse(bool bReleased)
 	ULxItemSlotData* OriginalSlot = RightMouseUseSlot;
 	ULxItemBase* OriginalItem = RightMouseUseItem;
 	ULxSkill* OriginalSkill = RightMouseUseSkill;
-	ULxSkillCastModule* OriginalComponent = RightMouseSkillCastComponent.Get();
+	ULxCharacterDataTransactionComponent* OriginalComponent = RightMouseSkillCastComponent.Get();
 	const bool bCanComplete = bReleased && !bSuppressRightMouseRelease && bHadStartedUse
 		&& IsValid(OriginalItem) && OriginalSlot && OriginalSlot == CurrentSlotData
 		&& OriginalSlot->GetItem() == OriginalItem && OriginalItem->ItemIsValid();
@@ -672,6 +704,7 @@ void ULxItemGridWidget::HideItemTooltip() const
 
 void ULxItemGridWidget::InitItemData(UObject* ListItemObject)
 {
+	const bool bWasSearching = bCurrentChestSearch;
 	bAwaitingChestSearch = false;
 	bCurrentChestSearch = false;
 	ULxItemSlotData* NewSlotData = nullptr;
@@ -685,6 +718,7 @@ void ULxItemGridWidget::InitItemData(UObject* ListItemObject)
 	}
 	else ItemOwnerWindow.Reset();
 
+	if (bWasSearching != bCurrentChestSearch) ForceVolatile(bCurrentChestSearch);
 	SetCurrentSlotDataInternal(NewSlotData);
 }
 
@@ -866,27 +900,16 @@ bool ULxItemGridWidget::TryHandleServerSlotDrop(ULxItemSlotData* SourceSlot)
 	return true;
 }
 
-ULxCharacterDataTransferComponent* ULxItemGridWidget::GetCharacterDataTransferComponentForTrade() const
-{
-	if (m_pCharacterDataTransferComponent)
-	{
-		return m_pCharacterDataTransferComponent;
-	}
-
-	const ALxBaseCharacter* OwnerCharacter = Cast<ALxBaseCharacter>(GetOwningPlayerPawn());
-	return OwnerCharacter ? OwnerCharacter->GetCharacterDataTransferComponent() : nullptr;
-}
-
-ULxSkillCastModule* ULxItemGridWidget::GetSkillCastComponent() const
+ULxCharacterDataTransactionComponent* ULxItemGridWidget::ResolveGridTransaction() const
 {
 	const ALxBaseCharacter* OwnerCharacter = Cast<ALxBaseCharacter>(GetOwningPlayerPawn());
-	return OwnerCharacter ? OwnerCharacter->GetSkillCastComponent() : nullptr;
+	return OwnerCharacter ? OwnerCharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
 }
 
 bool ULxItemGridWidget::TryReleaseSkillItemDirectly() const
 {
 	ULxSkillItem* SkillItem = GetCurrentSkillItem();
-	ULxSkillCastModule* SkillCastComponent = GetSkillCastComponent();
+	ULxCharacterDataTransactionComponent* SkillCastComponent = ResolveGridTransaction();
 	if (!SkillItem || !SkillCastComponent)
 	{
 		return false;
@@ -907,7 +930,7 @@ bool ULxItemGridWidget::TryReleaseSkillItemDirectly() const
 bool ULxItemGridWidget::TryStartUseSkillItem() const
 {
 	ULxSkillItem* SkillItem = GetCurrentSkillItem();
-	ULxSkillCastModule* SkillCastComponent = GetSkillCastComponent();
+	ULxCharacterDataTransactionComponent* SkillCastComponent = ResolveGridTransaction();
 	if (!SkillItem || !SkillCastComponent)
 	{
 		return false;
@@ -928,7 +951,7 @@ bool ULxItemGridWidget::TryStartUseSkillItem() const
 bool ULxItemGridWidget::TryEndUseSkillItem() const
 {
 	ULxSkillItem* SkillItem = GetCurrentSkillItem();
-	ULxSkillCastModule* SkillCastComponent = GetSkillCastComponent();
+	ULxCharacterDataTransactionComponent* SkillCastComponent = ResolveGridTransaction();
 	if (!SkillItem || !SkillCastComponent)
 	{
 		return false;
@@ -984,6 +1007,33 @@ void ULxItemGridWidget::HandleCurrentItemChanged(ULxItemBase* Item)
 
 void ULxItemGridWidget::BroadcastGridDataChanged()
 {
+	RequestUIRefresh();
+}
+
+void ULxItemGridWidget::BroadcastItemCountChanged()
+{
+	// 只有数量变化时避免重刷整块显示，蓝图只更新数量文本即可。
+	OnItemCountUpdated(GetItemCount());
+}
+
+bool ULxItemGridWidget::ShouldSelectForDragHover(UDragDropOperation* InOperation) const
+{
+	const ULxItemDragInfo* DragOperation = Cast<ULxItemDragInfo>(InOperation);
+	return DragOperation
+		&& CurrentSlotData
+		&& DragOperation->SourceSlot
+		&& DragOperation->SourceSlot != CurrentSlotData
+		&& CurrentSlotData->ItemIsEnter();
+}
+
+void ULxItemGridWidget::BroadcastSelectedStateChanged()
+{
+	OnSelectedStateUpdated(IsSelected(), bShortcutSelected, bDragHoverSelected);
+}
+
+void ULxItemGridWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
 	if (bStaticItemPreview)
 	{
 		// 复用蓝图已有的图标与品质刷新事件，不把预览当作有效槽位或运行时物品。
@@ -1014,25 +1064,4 @@ void ULxItemGridWidget::BroadcastGridDataChanged()
 
 	// 槽位或物品对象变化时，蓝图需要同时刷新图标、名称、描述和数量。
 	OnItemDisplayUpdated(GetDisplayIcon(), GetItemDisplayName(), GetItemDisplayDescription(), GetItemCount(), GetItemRarity());
-}
-
-void ULxItemGridWidget::BroadcastItemCountChanged()
-{
-	// 只有数量变化时避免重刷整块显示，蓝图只更新数量文本即可。
-	OnItemCountUpdated(GetItemCount());
-}
-
-bool ULxItemGridWidget::ShouldSelectForDragHover(UDragDropOperation* InOperation) const
-{
-	const ULxItemDragInfo* DragOperation = Cast<ULxItemDragInfo>(InOperation);
-	return DragOperation
-		&& CurrentSlotData
-		&& DragOperation->SourceSlot
-		&& DragOperation->SourceSlot != CurrentSlotData
-		&& CurrentSlotData->ItemIsEnter();
-}
-
-void ULxItemGridWidget::BroadcastSelectedStateChanged()
-{
-	OnSelectedStateUpdated(IsSelected(), bShortcutSelected, bDragHoverSelected);
 }

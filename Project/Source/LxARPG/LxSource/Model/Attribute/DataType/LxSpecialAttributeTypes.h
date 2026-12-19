@@ -4,7 +4,7 @@
 #include "GameplayTagContainer.h"
 #include "LxSpecialAttributeTypes.generated.h"
 
-/** 角色属性组件根据双方阵营标签计算出的关系。 */
+/** 角色数据管理组件根据双方阵营标签计算出的关系。 */
 UENUM(BlueprintType, DisplayName="角色阵营关系")
 enum class ELxCharacterFactionRelation : uint8
 {

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxARPG/LxSource/Systems/SaveSystem/LxSaveProfiles.h"
 #include "LxARPG/LxSource/Systems/DatabaseSystem/LxCharacterRaceConfig.h"
 #include "LxMainMenuWidget.generated.h"
@@ -22,9 +22,14 @@ enum class ELxMainMenuPanel : uint8
 
 /** 主菜单逻辑基类：处理操作与状态通知，全部控件和布局由蓝图子类提供。 */
 UCLASS(Blueprintable, BlueprintType, DisplayName="主菜单界面")
-class LXARPG_API ULxMainMenuWidget : public UUserWidget
+class LXARPG_API ULxMainMenuWidget : public ULxScreenWidget
 {
 	GENERATED_BODY()
+
+private:
+	/** 应用主菜单当前状态并刷新可见布局。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
+
 public:
     /** 打开主机发现与玩家管理窗口，视觉布局由联机窗口蓝图提供。 */
     UFUNCTION(BlueprintCallable, Category="界面|联机", DisplayName="打开局域网联机")

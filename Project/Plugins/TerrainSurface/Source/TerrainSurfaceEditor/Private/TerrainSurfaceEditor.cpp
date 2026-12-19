@@ -12,6 +12,8 @@
 #include "IDetailCustomization.h"
 #include "PropertyEditorModule.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Text/STextBlock.h"
+#include "Engine/Texture2D.h"
 #include "ScopedTransaction.h"
 
 namespace
@@ -19,22 +21,33 @@ namespace
 /** 为手刷层登记目标，仅补充缺少的数据。 */
 void SyncTargets(UTerrainSurfaceMaterial* Asset, ALandscape* Landscape)
 {
-    for (const FTerrainOverlay& Layer : Asset->Layers)
+    TArray<FName> Names;
+    if (Asset->bGroupedLayers)
     {
-        if (Layer.Rule!=ETerrainCoverage::Paint || Layer.PaintName.IsNone()) continue;
-        const auto* Existing=Landscape->GetTargetLayers().Find(Layer.PaintName);
+        if (!Asset->CheckLayerSettings().IsEmpty()) return;
+        for (const auto& P : Asset->PaintLayers)
+            if (P.bEnabled) Names.Add(P.Name);
+    }
+    else
+    {
+        for (const auto& Layer : Asset->Layers)
+            if (Layer.Rule==ETerrainCoverage::Paint && !Layer.PaintName.IsNone()) Names.AddUnique(Layer.PaintName);
+    }
+    for (const FName PaintName : Names)
+    {
+        const auto* Existing=Landscape->GetTargetLayers().Find(PaintName);
         if (Existing && Existing->LayerInfoObj && Existing->LayerInfoObj->GetOuter()!=Asset) continue;
-        const FName Name(*FString::Printf(TEXT("Paint_%08x"),GetTypeHash(Layer.PaintName.ToString())));
+        const FName Name(*FString::Printf(TEXT("Paint_%08x"),GetTypeHash(PaintName.ToString())));
         auto* Info=FindObject<ULandscapeLayerInfoObject>(Landscape,*Name.ToString());
         if (!Info)
         {
             // 目标层由地形持有，保存地图时一并保存并随地形复制。
             Info=NewObject<ULandscapeLayerInfoObject>(Landscape,Name,RF_Public|RF_Transactional);
-            Info->SetLayerName(Layer.PaintName,false);
+            Info->SetLayerName(PaintName,false);
         }
         Landscape->Modify();
-        if (Existing) Landscape->UpdateTargetLayer(Layer.PaintName,FLandscapeTargetLayerSettings(Info));
-        else Landscape->AddTargetLayer(Layer.PaintName,FLandscapeTargetLayerSettings(Info));
+        if (Existing) Landscape->UpdateTargetLayer(PaintName,FLandscapeTargetLayerSettings(Info));
+        else Landscape->AddTargetLayer(PaintName,FLandscapeTargetLayerSettings(Info));
     }
 }
 
@@ -47,13 +60,32 @@ public:
     {
         TArray<FName> Categories;
         Builder.GetCategoryNames(Categories);
-        for (FName Category:Categories)
-            if (Category!=FName(TEXT("地形配置"))) Builder.HideCategory(Category);
+
         TArray<TWeakObjectPtr<UObject>> Objects;
         Builder.GetObjectsBeingCustomized(Objects);
         if (Objects.Num()!=1) return;
         TWeakObjectPtr<UTerrainSurfaceMaterial> Asset=Cast<UTerrainSurfaceMaterial>(Objects[0].Get());
         if (!Asset.IsValid()) return;
+        for (FName Category : Categories)
+        {
+            const bool bGroup=Category==TEXT("高度自动匹配") || Category==TEXT("坡度自动匹配") || Category==TEXT("普通层");
+            if (!(Asset->bGroupedLayers ? bGroup : Category==TEXT("地形配置"))) Builder.HideCategory(Category);
+        }
+        const FName Actions=Asset->bGroupedLayers ? FName(TEXT("普通层")) : FName(TEXT("地形配置"));
+        if (Asset->bGroupedLayers)
+        {
+            Builder.EditCategory(TEXT("高度自动匹配")).SetSortOrder(0);
+            Builder.EditCategory(TEXT("坡度自动匹配")).SetSortOrder(1);
+            Builder.EditCategory(TEXT("普通层")).SetSortOrder(2);
+            Builder.EditCategory(Actions).AddCustomRow(FText::FromString(TEXT("配置检查")))
+            .WholeRowContent()[SNew(STextBlock).AutoWrapText(true)
+                .Text_Lambda([Asset]()
+                {
+                    if (!Asset.IsValid()) return FText::GetEmpty();
+                    const FString Errors=Asset->CheckLayerSettings();
+                    return FText::FromString(Errors.IsEmpty() ? TEXT("配置检查通过") : Errors);
+                })];
+        }
         // 复用属性面板的数值框、颜色选择器和撤销机制，显示已导入的函数参数。
         auto AddFunctionValues=[&Builder](FName ArrayName,const auto& Entries)
         {
@@ -68,12 +100,15 @@ public:
                     Builder.EditCategory(TEXT("地表外观")).AddProperty(Value.ToSharedRef()).DisplayName(FText::FromString(Label));
             }
         };
-        AddFunctionValues(TEXT("ScalarParameterValues"),Asset->ScalarParameterValues);
-        AddFunctionValues(TEXT("VectorParameterValues"),Asset->VectorParameterValues);
-        Builder.EditCategory(TEXT("地形配置")).AddCustomRow(FText::FromString(TEXT("应用到选中地形")))
+        if (!Asset->bGroupedLayers)
+        {
+            AddFunctionValues(TEXT("ScalarParameterValues"),Asset->ScalarParameterValues);
+            AddFunctionValues(TEXT("VectorParameterValues"),Asset->VectorParameterValues);
+        }
+        Builder.EditCategory(Actions).AddCustomRow(FText::FromString(TEXT("应用到选中地形")))
         .WholeRowContent()[SNew(SButton)
             .Text(FText::FromString(TEXT("应用到选中地形")))
-            .IsEnabled_Lambda([Asset]{return Asset.IsValid() && GEditor && GEditor->GetSelectedActors()->GetTop<ALandscape>();})
+            .IsEnabled_Lambda([Asset]{return Asset.IsValid() && (!Asset->bGroupedLayers || Asset->CheckLayerSettings().IsEmpty()) && GEditor && GEditor->GetSelectedActors()->GetTop<ALandscape>();})
             .OnClicked_Lambda([Asset]{
                 const FScopedTransaction Transaction(NSLOCTEXT("TerrainSurface","Apply","应用地形材质"));
                 UTerrainSurfaceEditing::ApplyToLandscape(Asset.Get(), GEditor->GetSelectedActors()->GetTop<ALandscape>());
@@ -133,7 +168,11 @@ UTerrainSurfaceFactory::UTerrainSurfaceFactory()
 UObject* UTerrainSurfaceFactory::FactoryCreateNew(UClass* Class,UObject* Outer,FName Name,EObjectFlags Flags,UObject*,FFeedbackContext*)
 {
     auto* Asset=NewObject<UTerrainSurfaceMaterial>(Outer,Class,Name,Flags|RF_Transactional);
-    Asset->Base.Title=TEXT("基础地表");
+    Asset->bGroupedLayers=true;
+    auto& Base=Asset->PaintLayers.AddDefaulted_GetRef();
+    Base.Name=TEXT("基础地表");
+    Base.ColorMap=LoadObject<UTexture2D>(nullptr,TEXT("/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture"));
+    Asset->BasePaintLayer=Base.Name;
     UTerrainSurfaceEditing::Rebuild(Asset);
     return Asset;
 }
@@ -152,7 +191,7 @@ void RefreshSurfaceLandscapes(UTerrainSurfaceMaterial* Asset)
 
 bool UTerrainSurfaceEditing::ApplyToLandscape(UTerrainSurfaceMaterial* Material, ALandscape* Landscape)
 {
-    if (!Material || !Landscape) return false;
+    if (!Material || !Landscape || (Material->bGroupedLayers && !Material->CheckLayerSettings().IsEmpty())) return false;
     if (Landscape->LandscapeMaterial!=Material)
     {
         auto* Prop=ALandscapeProxy::StaticClass()->FindPropertyByName(GET_MEMBER_NAME_CHECKED(ALandscapeProxy,LandscapeMaterial));

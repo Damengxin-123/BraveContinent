@@ -36,4 +36,8 @@ struct LXARPG_API FLxEquipmentSaveRecord
     /** 普通装备的动态普通词条；固定装备由静态配置恢复，不重复保存。 */
     UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category="存档|装备", DisplayName="普通词条")
     TArray<FLxEquipmentEntry> NormalEntries;
+
+    /** 独立保存镶嵌宝石，不计入随机词条和强化。 */
+    UPROPERTY(SaveGame, EditAnywhere, BlueprintReadWrite, Category="存档|装备", DisplayName="镶嵌宝石")
+    FGameplayTag SocketGem;
 };

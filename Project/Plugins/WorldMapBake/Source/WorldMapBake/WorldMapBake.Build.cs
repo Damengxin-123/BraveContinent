@@ -9,7 +9,7 @@ public class WorldMapBake : ModuleRules
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         // 5.9 网格分区公开头引用了引擎内部的材质缓存声明。
         PrivateIncludePaths.Add(System.IO.Path.Combine(EngineDirectory,"Source/Runtime/Engine/Internal"));
-        PrivateDependencyModuleNames.AddRange(new[] { "RenderCore", "RHI", "DynamicMesh", "PhysicsCore", "MeshConversion" });
+        PrivateDependencyModuleNames.AddRange(new[] { "RenderCore", "RHI", "DynamicMesh", "PhysicsCore", "MeshConversion", "Water" });
         PrivateDependencyModuleNames.AddRange(new[] { "StaticMeshDescription", "Json", "DataLayerEditor", "ValleyTour" });
         PrivateDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "MeshPartition", "MeshPartitionEditor", "GeometryCore", "MeshDescription", "AssetRegistry", "UnrealEd" });
     }

@@ -302,9 +302,16 @@ void ULxWarehouseWidget::RefreshWarehousePresentation()
 	}
 }
 
+void ULxWarehouseWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
+{
+    Super::NativeTick(Geometry, DeltaSeconds);
+    if (auto* Manager = GetOwningUIManager()) Manager->FitContainerBesideBackpack(this, Geometry.GetLocalSize());
+}
+
 void ULxWarehouseWidget::ShowWarehouseInteraction()
 {
 	SetVisibility(ESlateVisibility::Visible);
+	if (auto* Manager = GetOwningUIManager()) Manager->OpenContainerWithBackpack(this);
 	SetMouseCursorVisible(true);
 }
 
@@ -413,10 +420,7 @@ void ULxWarehouseWidget::RefreshWarehouseItemList()
 
 void ULxWarehouseWidget::PublishWarehouseItemList()
 {
-	OnWarehouseItemListUpdated(GetWarehouseItemUIDataList());
-	// 旧蓝图可以继续更新被折叠的旧列表，新网格在回调后重读当前上下文，避免恢复旧仓库。
-	if (StorageItemList) StorageItemList->SetListItems(GetWarehouseItemUIDataList());
-	RefreshWarehousePresentation();
+	RequestUIRefresh();
 }
 
 void ULxWarehouseWidget::HandleInteractionOptionActivated(const FLxInteractionOption& Option, ELxInteractionActionType InteractionType)
@@ -444,4 +448,13 @@ void ULxWarehouseWidget::HandleWarehouseSlotListChanged(const TArray<ULxItemSlot
 	}
 
 	PublishWarehouseItemList();
+}
+
+void ULxWarehouseWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	OnWarehouseItemListUpdated(GetWarehouseItemUIDataList());
+	// 旧蓝图可以继续更新被折叠的旧列表，新网格在回调后重读当前上下文，避免恢复旧仓库。
+	if (StorageItemList) StorageItemList->SetListItems(GetWarehouseItemUIDataList());
+	RefreshWarehousePresentation();
 }

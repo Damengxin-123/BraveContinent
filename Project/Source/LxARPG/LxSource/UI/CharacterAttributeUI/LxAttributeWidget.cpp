@@ -1,4 +1,5 @@
 #include "LxAttributeWidget.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "Algo/Sort.h"
 #include "Blueprint/WidgetTree.h"
@@ -10,13 +11,12 @@
 #include "LxARPG/LxSource/Systems/DatabaseSystem/LxCharacterRaceConfig.h"
 #include "LxARPG/LxSource/Systems/DatabaseSystem/LxGameDataTablesManager.h"
 #include "LxARPG/LxSource/Core/Tools/LxAttributeValueTool.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/UI/UICore/LxUITextData.h"
 
-void ULxAttributeWidget::UpdateUIComponents(ULxCharacterDataTransferComponent* CharacterDataTransferComponent)
+void ULxAttributeWidget::UpdateUIComponents(ULxCharacterDataTransactionComponent* InTransaction)
 {
-	BindDataTransferComponent(CharacterDataTransferComponent);
-	Super::UpdateUIComponents(CharacterDataTransferComponent);
+	BindTransaction(InTransaction);
+	Super::UpdateUIComponents(InTransaction);
 	RefreshCharacterPresentation();
 }
 
@@ -25,7 +25,7 @@ void ULxAttributeWidget::NativeConstruct()
 	Super::NativeConstruct();
 	if (!IsDesignTime())
 	{
-		BindDataTransferComponent(m_pCharacterDataTransferComponent);
+		BindTransaction(CharacterTransaction);
 		RefreshCharacterPresentation();
 	}
 }
@@ -33,26 +33,49 @@ void ULxAttributeWidget::NativeConstruct()
 void ULxAttributeWidget::RefreshCharacterPresentation()
 {
 	RefreshCharacterIdentity();
-	RefreshAttributeListFromDataTransfer();
+	RefreshAttributeListFromTransaction();
 }
 
 void ULxAttributeWidget::NativeDestruct()
 {
-	UnbindDataTransferComponent();
+	UnbindTransaction();
 	Super::NativeDestruct();
 }
 
 void ULxAttributeWidget::HandleCharacterAttributesChanged(const FLxTypedAttributeSnapshot& AttributeSnapshot)
 {
-	LxAttributePresentation::Build(AttributeSnapshot, AbilityRows, AttributeGroups);
-	RefreshGroupedWidgets();
-	OnAttributeGroupsUpdated(AbilityRows, AttributeGroups);
-	OnAttributeListUpdated(BuildAttributesUIDataList(AttributeSnapshot));
+	LatestAttributes = AttributeSnapshot;
+	bAttributeDisplayPending = true;
+	RequestUIRefresh();
+}
+
+void ULxAttributeWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
+	if (bIdentityDisplayPending)
+	{
+		bIdentityDisplayPending = false;
+		if (CharacterIdentityText) CharacterIdentityText->SetText(IdentityText);
+		if (CharacterPortraitImage)
+		{
+			CharacterPortraitImage->SetBrushFromTexture(LatestPortrait);
+			CharacterPortraitImage->SetVisibility(LatestPortrait ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+		}
+		OnCharacterIdentityUpdated(IdentityText);
+	}
+	if (bAttributeDisplayPending)
+	{
+		bAttributeDisplayPending = false;
+		LxAttributePresentation::Build(LatestAttributes, AbilityRows, AttributeGroups);
+		RefreshGroupedWidgets();
+		OnAttributeGroupsUpdated(AbilityRows, AttributeGroups);
+		OnAttributeListUpdated(BuildAttributesUIDataList(LatestAttributes));
+	}
 }
 
 FText ULxAttributeWidget::GetAttributeValueStringByIDTag(FGameplayTag InAttributeIDTag) const
 {
-	if (!m_pCharacterDataTransferComponent)
+	if (!CharacterTransaction)
 	{
 		return FText::GetEmpty();
 	}
@@ -67,48 +90,50 @@ FText ULxAttributeWidget::GetAttributeValueStringByIDTag(FGameplayTag InAttribut
 
 bool ULxAttributeWidget::GetAttributeDisplayDataByIDTag(const FGameplayTag InAttributeIDTag, FLxAttributeDisplayData& OutAttributeData) const
 {
-	if (!m_pCharacterDataTransferComponent)
+	if (!CharacterTransaction)
 	{
 		return false;
 	}
 
-	FLxTypedAttributeSnapshot AttributeSnapshot;
-	m_pCharacterDataTransferComponent->GetAllCharacterAttributes(AttributeSnapshot);
-	return FLxAttributeValueTool::FindDisplayDataByIDTag(AttributeSnapshot, InAttributeIDTag, OutAttributeData);
+	return FLxAttributeValueTool::FindDisplayDataByIDTag(LatestAttributes, InAttributeIDTag, OutAttributeData);
 }
 
-void ULxAttributeWidget::BindDataTransferComponent(ULxCharacterDataTransferComponent* InDataTransferComponent)
+void ULxAttributeWidget::BindTransaction(ULxCharacterDataTransactionComponent* InTransaction)
 {
-	UnbindDataTransferComponent();
-	m_pCharacterDataTransferComponent = InDataTransferComponent;
-	BoundDataTransfer = InDataTransferComponent;
+	UnbindTransaction();
+	CharacterTransaction = InTransaction;
+	BoundTransaction = InTransaction;
 
-	if (m_pCharacterDataTransferComponent == nullptr)
+	if (CharacterTransaction == nullptr)
 	{
 		return;
 	}
 
-	m_pCharacterDataTransferComponent->OnCharacterAttributeChanged.RemoveDynamic(this, &ULxAttributeWidget::HandleCharacterAttributesChanged);
-	m_pCharacterDataTransferComponent->OnCharacterAttributeChanged.AddDynamic(this, &ULxAttributeWidget::HandleCharacterAttributesChanged);
+	CharacterTransaction->OnTypedAttributeSnapshotChanged.RemoveDynamic(this, &ULxAttributeWidget::HandleCharacterAttributesChanged);
+	CharacterTransaction->OnTypedAttributeSnapshotChanged.AddDynamic(this, &ULxAttributeWidget::HandleCharacterAttributesChanged);
+	CharacterTransaction->OnQuestProgressChanged.AddUObject(this, &ULxAttributeWidget::RefreshCharacterIdentity);
 }
 
-void ULxAttributeWidget::UnbindDataTransferComponent()
+void ULxAttributeWidget::UnbindTransaction()
 {
-	if (ULxCharacterDataTransferComponent* Previous = BoundDataTransfer.Get())
-		Previous->OnCharacterAttributeChanged.RemoveDynamic(this, &ULxAttributeWidget::HandleCharacterAttributesChanged);
-	BoundDataTransfer.Reset();
+	if (ULxCharacterDataTransactionComponent* Previous = BoundTransaction.Get())
+	{
+		Previous->OnTypedAttributeSnapshotChanged.RemoveDynamic(this, &ULxAttributeWidget::HandleCharacterAttributesChanged);
+		Previous->OnQuestProgressChanged.RemoveAll(this);
+	}
+	BoundTransaction.Reset();
 }
 
-void ULxAttributeWidget::RefreshAttributeListFromDataTransfer()
+void ULxAttributeWidget::RefreshAttributeListFromTransaction()
 {
-	if (m_pCharacterDataTransferComponent == nullptr)
+	if (CharacterTransaction == nullptr)
 	{
 		HandleCharacterAttributesChanged(FLxTypedAttributeSnapshot());
 		return;
 	}
 
 	FLxTypedAttributeSnapshot AttributeSnapshot;
-	m_pCharacterDataTransferComponent->GetAllCharacterAttributes(AttributeSnapshot);
+	CharacterTransaction->GetTypedAttributeSnapshot(AttributeSnapshot);
 	HandleCharacterAttributesChanged(AttributeSnapshot);
 }
 
@@ -192,8 +217,8 @@ void ULxAttributeWidget::RefreshGroupedWidgets()
 
 void ULxAttributeWidget::RefreshCharacterIdentity()
 {
-	const ALxBaseCharacter* Character = m_pCharacterDataTransferComponent
-		? Cast<ALxBaseCharacter>(m_pCharacterDataTransferComponent->GetOwner()) : nullptr;
+	const ALxBaseCharacter* Character = CharacterTransaction
+		? Cast<ALxBaseCharacter>(CharacterTransaction->GetOwner()) : nullptr;
 	FText Race = NSLOCTEXT("LxAttributeUI", "UnknownRace", "未知种族");
 	if (Character)
 	{
@@ -203,7 +228,7 @@ void ULxAttributeWidget::RefreshCharacterIdentity()
 		case ELxCharacterRaceType::Elves: Race = NSLOCTEXT("LxAttributeUI", "Elves", "精灵"); break;
 		case ELxCharacterRaceType::Dwarves: Race = NSLOCTEXT("LxAttributeUI", "Dwarves", "矮人"); break;
 		case ELxCharacterRaceType::Dragon: Race = NSLOCTEXT("LxAttributeUI", "Dragon", "龙族"); break;
-		case ELxCharacterRaceType::Beastmen_1:
+		case ELxCharacterRaceType::Beastmen_1: Race = NSLOCTEXT("LxAttributeUI", "HalfBeastmen", "半兽人"); break;
 		case ELxCharacterRaceType::Beastmen_2: Race = NSLOCTEXT("LxAttributeUI", "Beastmen", "兽人"); break;
 		default: break;
 		}
@@ -221,12 +246,13 @@ void ULxAttributeWidget::RefreshCharacterIdentity()
 		IdentityText = Gender.IsEmpty() ? Race : FText::Format(NSLOCTEXT("LxAttributeUI", "Identity", "{0} · {1}"), Race, Gender);
 	}
 	else IdentityText = NSLOCTEXT("LxAttributeUI", "NoCharacter", "未绑定角色");
-	if (CharacterIdentityText) CharacterIdentityText->SetText(IdentityText);
-	if (CharacterPortraitImage)
-	{
-		UTexture2D* Portrait = Character ? Character->GetCharacterPortrait() : nullptr;
-		CharacterPortraitImage->SetBrushFromTexture(Portrait);
-		CharacterPortraitImage->SetVisibility(Portrait ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
-	}
-	OnCharacterIdentityUpdated(IdentityText);
+	if (const auto* Content = Character ? Character->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr)
+		if (const auto* Quests = Content)
+		{
+			const FText Title = Quests->GetHonorTitle();
+			if (!Title.IsEmpty()) IdentityText = FText::Format(NSLOCTEXT("LxAttributeUI", "TitledIdentity", "{0} · {1}"), IdentityText, Title);
+		}
+	LatestPortrait = Character ? Character->GetCharacterPortrait() : nullptr;
+	bIdentityDisplayPending = true;
+	RequestUIRefresh();
 }

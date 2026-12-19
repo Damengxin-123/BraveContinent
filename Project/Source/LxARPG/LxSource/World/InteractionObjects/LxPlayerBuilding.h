@@ -27,16 +27,19 @@ struct FLxGardenState
 };
 
 /** 地块内的整数米网格记录。 */
-USTRUCT()
+USTRUCT(BlueprintType, DisplayName="住宅构件位置")
 struct FLxHousePiece
 {
     GENERATED_BODY()
     /** 稳定的建筑类型名。 */
-    UPROPERTY() FName Kind;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="住宅|构件", DisplayName="构件类型")
+    FName Kind;
     /** 本地米坐标。 */
-    UPROPERTY() FIntVector Grid = FIntVector::ZeroValue;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="住宅|构件", DisplayName="本地米制网格")
+    FIntVector Grid = FIntVector::ZeroValue;
     /** 顺时针四分之一圈数。 */
-    UPROPERTY() int32 Turn = 0;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="住宅|构件", DisplayName="顺时针四分之一圈数")
+    int32 Turn = 0;
     /** 仅用于农田，网络显示由农田实例单独同步。 */
     UPROPERTY(NotReplicated) FLxGardenState Garden;
     /** 安装面相对网格原点的高度（米），由服务端确定。 */
@@ -151,7 +154,7 @@ public:
     /** 拆除时保护依赖该部件的结构。 */
     FString Remove(int32 Index);
     /** 服务端处理已校验房主和范围的种植请求。 */
-    FString Tend(class ALxGardenBed* Bed, int32 Action, int32 Expected, class ULxCharacterBackpackModule* Bag);
+    FString Tend(class ALxGardenBed* Bed, int32 Action, int32 Expected, class ULxCharacterDataTransactionComponent* Bag);
     /** 写入下一版快照。 */
     bool Commit();
     /** 重放存档，不重复写盘。 */

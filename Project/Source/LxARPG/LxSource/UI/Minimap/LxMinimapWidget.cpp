@@ -1,4 +1,6 @@
 #include "LxMinimapWidget.h"
+#include "LxARPG/LxSource/Model/Quest/Logic/LxQuestStaticDataModule.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
@@ -9,7 +11,6 @@
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxMinimapMapData.h"
 #include "LxMinimapSubsystem.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -111,7 +112,7 @@ void ULxMinimapWidget::NativeDestruct()
     Super::NativeDestruct();
 }
 
-void ULxMinimapWidget::UpdateUIComponents(ULxCharacterDataTransferComponent* Component)
+void ULxMinimapWidget::UpdateUIComponents(ULxCharacterDataTransactionComponent* Component)
 {
     Super::UpdateUIComponents(Component);
     RefreshMinimap();
@@ -161,7 +162,7 @@ void ULxMinimapWidget::RefreshMinimap()
 {
     const AActor* Observer = GetOwningPlayerPawn();
     // 没有控制器的独立预览允许使用传入角色；控制器暂时无Pawn时清除旧位置。
-    if (!GetOwningPlayer() && m_pCharacterDataTransferComponent) Observer = m_pCharacterDataTransferComponent->GetOwner();
+    if (!GetOwningPlayer() && CharacterTransaction) Observer = CharacterTransaction->GetOwner();
     if (IsValid(Observer))
     {
         RefreshForLocation(Observer->GetActorLocation() / 100.0, Observer->GetActorRotation().Yaw);
@@ -179,8 +180,11 @@ bool ULxMinimapWidget::ShouldShowMarker(const FLxMinimapMarker& Marker) const
 {
     if (!Marker.bVisible || Marker.LocationMeters.ContainsNaN()) return false;
     if (!Marker.bFilterByQuestState) return true;
-    return m_pCharacterDataTransferComponent && Marker.QuestSeriesId.IsValid() && Marker.QuestId.IsValid()
-        && m_pCharacterDataTransferComponent->GetQuestState(Marker.QuestSeriesId, Marker.QuestId) == Marker.RequiredQuestState;
+    if (!CharacterTransaction || !Marker.QuestSeriesId.IsValid() || !Marker.QuestId.IsValid()) return false;
+    if (ULxQuestStaticDataModule::IsSeriesDetached(CharacterTransaction->GetWorld(), Marker.QuestSeriesId)) return false;
+    return CharacterTransaction->GetQuestState(Marker.QuestSeriesId, Marker.QuestId) == Marker.RequiredQuestState
+        && (!Marker.bRequireAvailableQuest
+            || CharacterTransaction->CanAcceptQuest(Marker.QuestSeriesId, Marker.QuestId));
 }
 
 FLxMinimapMarkerView ULxMinimapWidget::ProjectMarker(const FLxMinimapMarker& Marker,
@@ -263,8 +267,8 @@ void ULxMinimapWidget::UpdateMapAppearance(FVector PlayerLocationMeters)
             else if (LevelName == TEXT("勇者大陆地图"))
             {
                 // 白石城核心街区沿用建图时的米制范围，郊外留给具体的地区配置。
-                const bool bInCity = FMath::Abs(PlayerLocationMeters.X + 50.00) < 127.00
-                    && FMath::Abs(PlayerLocationMeters.Y + 550.00) < 119.00;
+                const bool bInCity = FMath::Abs(PlayerLocationMeters.X - 290.00) < 127.00
+                    && FMath::Abs(PlayerLocationMeters.Y + 2940.00) < 119.00;
                 Title = bInCity ? NSLOCTEXT("BraveContinent", "WhiteStoneCity", "白石城")
                     : NSLOCTEXT("BraveContinent", "Mainland", "勇者大陆");
             }

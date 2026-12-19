@@ -5,7 +5,6 @@
 #include "Engine/NetSerialization.h"
 #include "LxGameplayAudioComponent.generated.h"
 
-class ACharacter;
 class USoundAttenuation;
 class USoundBase;
 

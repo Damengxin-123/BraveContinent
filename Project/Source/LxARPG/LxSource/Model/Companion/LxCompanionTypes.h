@@ -22,9 +22,18 @@ enum class ELxSummonOrder : uint8
 	Guard UMETA(DisplayName="守护"),
 	Stay UMETA(DisplayName="原地待命"),
 	MoveTo UMETA(DisplayName="前往指定位置"),
-	Attack UMETA(DisplayName="攻击指定敌人"),
+	Attack UMETA(DisplayName="主动攻击"),
 	FightToDeath UMETA(DisplayName="死战"),
 	Detonate UMETA(DisplayName="自爆")
+};
+
+/** 召唤物持续采用的行为状态，临时指令结束后用于恢复日常行为。 */
+UENUM(BlueprintType, meta=(DisplayName="召唤物状态"))
+enum class ELxSummonState : uint8
+{
+	Follow UMETA(DisplayName="跟随"),
+	Attack UMETA(DisplayName="主动攻击"),
+	Guard UMETA(DisplayName="近身守护")
 };
 
 /** 交互入口保留玩家选取的原始意图，过期入口不能反向操作。 */
@@ -49,6 +58,9 @@ struct LXARPG_API FLxCompanionMember
 	/** 决定是否接受指挥技能。 */
 	UPROPERTY(BlueprintReadOnly, Category="伙伴", DisplayName="伙伴类型")
 	ELxCompanionKind Kind = ELxCompanionKind::Teammate;
+	/** 召唤物的持续状态，随队伍快照同步给所属玩家。 */
+	UPROPERTY(BlueprintReadOnly, Category="伙伴", DisplayName="召唤物状态")
+	ELxSummonState SummonState = ELxSummonState::Follow;
 	/** 队友始终自主协战。 */
 	UPROPERTY(BlueprintReadOnly, Category="伙伴", DisplayName="当前指令")
 	ELxSummonOrder Order = ELxSummonOrder::Guard;

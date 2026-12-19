@@ -1,41 +1,40 @@
 #include "LxBuffWidget.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 
 #include "LxARPG/LxSource/Model/Buff/DataType/LxBuff.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
 #include "LxARPG/LxSource/UI/ItemGrid/LxItemUIData.h"
 
-void ULxBuffWidget::UpdateUIComponents(ULxCharacterDataTransferComponent* CharacterDataTransferComponent)
+void ULxBuffWidget::UpdateUIComponents(ULxCharacterDataTransactionComponent* InTransaction)
 {
-	BindDataTransferComponent(CharacterDataTransferComponent);
-	Super::UpdateUIComponents(CharacterDataTransferComponent);
+	BindTransaction(InTransaction);
+	Super::UpdateUIComponents(InTransaction);
 	RefreshBuffList();
 }
 
 void ULxBuffWidget::NativeDestruct()
 {
-	UnbindDataTransferComponent();
+	UnbindTransaction();
 	Super::NativeDestruct();
 }
 
 void ULxBuffWidget::RefreshBuffList()
 {
-	if (m_pCharacterDataTransferComponent == nullptr)
+	if (CharacterTransaction == nullptr)
 	{
 		m_vBuffList.Reset();
-		m_vBuffSlotList.Reset();
-		NotifyBuffListUpdated();
+		RequestUIRefresh();
 		return;
 	}
 
 	TArray<ULxBuff*> BuffList;
 	if (bOnlyShowDisplayBuffs)
 	{
-		m_pCharacterDataTransferComponent->GetDisplayBuffs(BuffList);
+		CharacterTransaction->GetActiveBuffs(BuffList);
 	}
 	else
 	{
-		m_pCharacterDataTransferComponent->GetAllBuffs(BuffList);
+		CharacterTransaction->GetActiveBuffs(BuffList);
 	}
 
 	m_vBuffList.Reset();
@@ -47,8 +46,7 @@ void ULxBuffWidget::RefreshBuffList()
 		}
 	}
 
-	RebuildBuffSlots();
-	NotifyBuffListUpdated();
+	RequestUIRefresh();
 }
 
 TArray<UObject*> ULxBuffWidget::GetBuffUIDataList()
@@ -77,34 +75,34 @@ TArray<ULxItemSlotData*> ULxBuffWidget::GetBuffSlotList() const
 	return BuffSlotList;
 }
 
-void ULxBuffWidget::BindDataTransferComponent(ULxCharacterDataTransferComponent* InDataTransferComponent)
+void ULxBuffWidget::BindTransaction(ULxCharacterDataTransactionComponent* InTransaction)
 {
-	if (m_pCharacterDataTransferComponent == InDataTransferComponent)
+	if (CharacterTransaction == InTransaction)
 	{
 		return;
 	}
 
-	UnbindDataTransferComponent();
-	m_pCharacterDataTransferComponent = InDataTransferComponent;
+	UnbindTransaction();
+	CharacterTransaction = InTransaction;
 
-	if (m_pCharacterDataTransferComponent == nullptr)
+	if (CharacterTransaction == nullptr)
 	{
 		return;
 	}
 
-	m_pCharacterDataTransferComponent->OnBuffChanged.RemoveAll(this);
-	m_pCharacterDataTransferComponent->OnBuffChanged.AddUObject(this, &ULxBuffWidget::HandleDataTransferBuffChanged);
+	CharacterTransaction->OnBuffChanged.RemoveAll(this);
+	CharacterTransaction->OnBuffChanged.AddUObject(this, &ULxBuffWidget::HandleTransactionBuffChanged);
 }
 
-void ULxBuffWidget::UnbindDataTransferComponent()
+void ULxBuffWidget::UnbindTransaction()
 {
-	if (m_pCharacterDataTransferComponent == nullptr)
+	if (CharacterTransaction == nullptr)
 	{
 		return;
 	}
 
-	m_pCharacterDataTransferComponent->OnBuffChanged.RemoveAll(this);
-	m_pCharacterDataTransferComponent = nullptr;
+	CharacterTransaction->OnBuffChanged.RemoveAll(this);
+	CharacterTransaction = nullptr;
 }
 
 void ULxBuffWidget::RebuildBuffSlots()
@@ -153,7 +151,7 @@ void ULxBuffWidget::NotifyBuffListUpdated()
 	OnBuffListUpdated(BuffUIDataList);
 }
 
-void ULxBuffWidget::HandleDataTransferBuffChanged(const TArray<ULxBuff*>& BuffList)
+void ULxBuffWidget::HandleTransactionBuffChanged(const TArray<ULxBuff*>& BuffList)
 {
 	if (bOnlyShowDisplayBuffs)
 	{
@@ -170,6 +168,12 @@ void ULxBuffWidget::HandleDataTransferBuffChanged(const TArray<ULxBuff*>& BuffLi
 		}
 	}
 
+	RequestUIRefresh();
+}
+
+void ULxBuffWidget::RefreshUIFromSnapshot_Implementation()
+{
+	Super::RefreshUIFromSnapshot_Implementation();
 	RebuildBuffSlots();
 	NotifyBuffListUpdated();
 }

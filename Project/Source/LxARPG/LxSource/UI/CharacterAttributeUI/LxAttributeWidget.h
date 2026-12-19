@@ -6,12 +6,11 @@
 #include "LxAttributeUIData.h"
 #include "LxAttributeWidget.generated.h"
 
-class ULxCharacterDataTransferComponent;
+class ULxCharacterDataTransactionComponent;
 class ULxUITextData;
 class ULxAttributeRowWidget;
 class UImage;
 class UTextBlock;
-class UVerticalBox;
 
 
 /**
@@ -27,10 +26,10 @@ class LXARPG_API ULxAttributeWidget : public ULxUIBaseObject
 
 public:
 	// 更新界面属性，当新角色传入时
-	virtual void UpdateUIComponents(ULxCharacterDataTransferComponent* CharacterDataTransferComponent) override;
+	virtual void UpdateUIComponents(ULxCharacterDataTransactionComponent* InTransaction) override;
 	virtual void NativeDestruct() override;
 
-	/** 接收数据中转组件转发的角色属性变化事件。 */
+	/** 接收角色数据事务接口组件转发的角色属性变化事件。 */
 	UFUNCTION()
 	void HandleCharacterAttributesChanged(const FLxTypedAttributeSnapshot& AttributeSnapshot);
 
@@ -75,6 +74,8 @@ public:
 	TSubclassOf<ULxAttributeRowWidget> AttributeRowClass;
 
 protected:
+	/** 只在面板显示时生成分组、可视属性文本和兼容列表。 */
+	virtual void RefreshUIFromSnapshot_Implementation() override;
 	/** 重开或重新挂载时恢复事件订阅并读取最新角色状态。 */
 	virtual void NativeConstruct() override;
 	/** 角色头像由当前角色提供。 */
@@ -87,11 +88,11 @@ protected:
 	
 private:
 	/** 替换数据源时解除旧订阅，再幂等绑定新角色。 */
-	void BindDataTransferComponent(ULxCharacterDataTransferComponent* InDataTransferComponent);
+	void BindTransaction(ULxCharacterDataTransactionComponent* InTransaction);
 	/** 卸载时解除事件，不遗留旧角色回调。 */
-	void UnbindDataTransferComponent();
-	/** 通过统一数据中转接口取得真实属性快照。 */
-	void RefreshAttributeListFromDataTransfer();
+	void UnbindTransaction();
+	/** 通过统一角色数据事务接口取得真实属性快照。 */
+	void RefreshAttributeListFromTransaction();
 	/** 保留旧蓝图事件接口的兼容数据。 */
 	TArray<ULxUITextData*> BuildAttributesUIDataList(const FLxTypedAttributeSnapshot& AttributeSnapshot);
 	/** 将分组结果填入现有蓝图条目，只有新增标签才创建条目。 */
@@ -100,7 +101,17 @@ private:
 	void RefreshCharacterIdentity();
 	/** 当前实际订阅的数据源，独立于基类中保留的界面数据源。 */
 	UPROPERTY(Transient, VisibleInstanceOnly, meta=(DisplayName="已绑定数据源"), Category="角色属性|缓存")
-	TWeakObjectPtr<ULxCharacterDataTransferComponent> BoundDataTransfer;
+	TWeakObjectPtr<ULxCharacterDataTransactionComponent> BoundTransaction;
+	/** 角色传来的最新原始属性，面板隐藏时也实时覆盖。 */
+	UPROPERTY(Transient)
+	FLxTypedAttributeSnapshot LatestAttributes;
+	/** 角色最新头像。 */
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> LatestPortrait;
+	/** 原始属性快照已更新。 */
+	bool bAttributeDisplayPending = false;
+	/** 角色身份快照已更新。 */
+	bool bIdentityDisplayPending = false;
 	/** 当前详情分类结果。 */
 	UPROPERTY(Transient, VisibleInstanceOnly, meta=(DisplayName="属性分类缓存"), Category="角色属性|缓存")
 	TArray<FLxAttributeUIGroup> AttributeGroups;

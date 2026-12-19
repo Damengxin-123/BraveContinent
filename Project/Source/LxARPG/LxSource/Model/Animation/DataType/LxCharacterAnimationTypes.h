@@ -37,7 +37,55 @@ enum class ELxCharacterMotionType : uint8
 	UseConsumable UMETA(DisplayName="使用消耗品"),
 	/** 保持面向目标的左、右侧跳，追加以兼容旧动作编号。 */
 	SideHopLeft UMETA(DisplayName="左侧跳闪避"),
-	SideHopRight UMETA(DisplayName="右侧跳闪避")
+	SideHopRight UMETA(DisplayName="右侧跳闪避"),
+	/** 休息表现。 */
+	Rest UMETA(DisplayName="休息"),
+	/** 坐下表现。 */
+	Seated UMETA(DisplayName="坐下"),
+	/** 起身表现。 */
+	GetUp UMETA(DisplayName="起身"),
+	/** 击倒表现。 */
+	KnockDown UMETA(DisplayName="击倒"),
+	/** 击飞表现。 */
+	Launched UMETA(DisplayName="击飞"),
+	/** 眩晕表现。 */
+	Stunned UMETA(DisplayName="眩晕"),
+	/** 冰冻表现。 */
+	Frozen UMETA(DisplayName="冰冻"),
+	/** 出生表现。 */
+	Birth UMETA(DisplayName="出生"),
+	/** 复活表现。 */
+	Revive UMETA(DisplayName="复活"),
+	/** 采集表现。 */
+	Gather UMETA(DisplayName="采集"),
+	/** 挖矿表现。 */
+	Mine UMETA(DisplayName="挖矿"),
+	/** 伐木表现。 */
+	Chop UMETA(DisplayName="伐木"),
+	/** 下落表现。 */
+	Fall UMETA(DisplayName="下落"),
+	/** 骑乘表现。 */
+	Ride UMETA(DisplayName="骑乘"),
+	/** 驾驶表现。 */
+	Drive UMETA(DisplayName="驾驶"),
+	/** 瞄准表现。 */
+	Aim UMETA(DisplayName="瞄准"),
+	/** 战斗架势表现。 */
+	CombatReady UMETA(DisplayName="战斗架势"),
+	/** 蓄力表现。 */
+	Charging UMETA(DisplayName="蓄力"),
+	/** 持续施法表现。 */
+	Sustaining UMETA(DisplayName="持续施法"),
+	/** 拉弓表现。 */
+	BowDraw UMETA(DisplayName="拉弓"),
+	/** 举盾表现。 */
+	ShieldRaised UMETA(DisplayName="举盾"),
+	/** 施法表现。 */
+	Casting UMETA(DisplayName="施法"),
+	/** 单手持握表现。 */
+	OneHand UMETA(DisplayName="单手持握"),
+	/** 双手持握表现。 */
+	TwoHand UMETA(DisplayName="双手持握")
 };
 
 namespace LxCharacterMotion
@@ -85,6 +133,17 @@ struct LXARPG_API FLxCharacterMotionSignal
 	/** 当前运动速度或外部希望动画参考的速度。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="角色动画|运动信号", DisplayName="运动速度")
 	float MotionSpeed = 0.0f;
+
+	/** 旧式武器与格挡请求携带的专用蒙太奇，仅供内部动画解析。 */
+	UPROPERTY()
+	TObjectPtr<class UAnimMontage> Montage;
+	/** 权威端已经计算最终倍率，客户端只用该值驱动动作。 */
+	UPROPERTY()
+	bool bResolvedRate = false;
+
+	/** 由服务器取样的动作起始时刻，负值表示本地生成。 */
+	UPROPERTY()
+	float StartSeconds = -1.00f;
 
 	/** 当前运动信号是否希望保持循环表现。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="角色动画|运动信号", DisplayName="是否循环")
@@ -143,6 +202,9 @@ struct LXARPG_API FLxCharacterAnimationEvent
 	UPROPERTY(BlueprintReadOnly, Category="角色动画|通知", meta=(DisplayName="技能释放编号"))
 	FGuid CastId;
 
+	/** 产生通知的运动实例，也用于没有施法编号的基础步态。 */
+	UPROPERTY(BlueprintReadOnly, Category="角色动画|通知", meta=(DisplayName="运动实例编号"))
+	FGuid MotionId;
 	/** 基础动画通知不能执行技能。 */
 	UPROPERTY(BlueprintReadOnly, Category="角色动画|通知", meta=(DisplayName="是否动作通道"))
 	bool bActionChannel = false;

@@ -1,14 +1,11 @@
 #include "LxAICharacter.h"
-#include "LxARPG/LxSource/Model/Profession/Logic/LxCharacterProfessionComponent.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "LxPlayerCharacter.h"
 #include "LxDefenseTowerCharacter.h"
 #include "LxTrainingDummyCharacter.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/PlayerState.h"
 #include "LxSource/Model/Companion/Logic/LxDriverSeatComponent.h"
-#include "LxARPG/LxSource/Model/Content/Logic/LxCharacterContentComponent.h"
-#include "LxARPG/LxSource/Model/DataTransfer/LxCharacterDataTransferComponent.h"
-#include "LxARPG/LxSource/Model/Quest/Logic/LxCharacterQuestModule.h"
 #include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxRuneEconomy.h"
 #include "LxSource/World/Audio/LxGameplayAudioComponent.h"
 
@@ -23,11 +20,8 @@
 #include "LxARPG/LxSource/Model/Item/DataType/ConstData/LxItemConstData.h"
 #include "LxARPG/LxSource/Model/Item/DataType/ItemBase/LxItemBase.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterEquipmentComponent.h"
 #include "LxARPG/LxSource/Model/Tags/LxAttributeEntryTags.h"
-#include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
 #include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterBaseAttributeSet.h"
-#include "LxARPG/LxSource/Model/Effect/Logic/LxCharacterEffectComponent.h"
 #include "LxARPG/LxSource/Model/Damage/DataType/LxDamageCalculationTypes.h"
 #include "LxARPG/LxSource/Model/Companion/Logic/LxCompanionCombat.h"
 #include "LxARPG/LxSource/Player/Controllers/LxAIController.h"
@@ -85,7 +79,7 @@ void ALxAICharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 bool ALxAICharacter::IsAvailableForConversion() const
 {
 	if (IsActorBeingDestroyed() || IsHidden() || PartyLeader || bSummonedCompanion || IsPlayerControlled() ||
-		(GetPlayerState() && !GetPlayerState()->IsABot()) || !GetCharacterAttributeComponent() ||
+		(GetPlayerState() && !GetPlayerState()->IsABot()) || !FindComponentByClass<ULxCharacterDataTransactionComponent>() ||
 		IsA<ALxTrainingDummyCharacter>() || IsA<ALxDefenseTowerCharacter>() ||
 		DefaultNpcBehaviorTree || UsesNpcBehaviorTree() || Cast<ULxPerformanceTree>(GetCharacterBehaviorTree()))
 		return false;
@@ -109,19 +103,19 @@ bool ALxAICharacter::IsAvailableForConversion() const
 bool ALxAICharacter::IsTameableBeast() const
 {
 	// 生命归零但尚未完成死亡行为的怪物既不能驯服，也不能提前复活。
-	return bTameableBeast && IsAvailableForConversion() && GetCharacterAttributeComponent()->IsCharacterAlive()
+	return bTameableBeast && IsAvailableForConversion() && FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive()
 		&& GetCurrentHealthRatio() > 0.00f && !IsInvulnerable();
 }
 
 bool ALxAICharacter::CanRaiseAsSummon() const
 {
 	return bAllowSummonRevival && IsAvailableForConversion() && (bSpawnedMonster || UsesMonsterDeath())
-		&& !GetCharacterAttributeComponent()->IsCharacterAlive();
+		&& !FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive();
 }
 
 FVector ALxAICharacter::GetCompanionTargetLocation() const
 {
-	const auto* Attributes = GetCharacterAttributeComponent();
+	const auto* Attributes = FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	const auto* MeshComponent = GetMesh();
 	if (Attributes && !Attributes->IsCharacterAlive() && MeshComponent && MeshComponent->IsAnySimulatingPhysics())
 	{
@@ -266,7 +260,7 @@ void ALxAICharacter::Tick(float DeltaSeconds)
 UWidgetComponent* ALxAICharacter::CreateMonsterWorldWidget(TSubclassOf<UUserWidget> WidgetClass, FIntPoint DrawSize, float Scale)
 {
 	APlayerController* Player = GetWorld()->GetFirstPlayerController();
-	if (!Player || !Player->IsLocalController()) return nullptr;
+	if (!Player || !Player->IsLocalController() || !Player->GetLocalPlayer()) return nullptr;
 	UUserWidget* Widget = CreateWidget<UUserWidget>(Player, WidgetClass);
 	if (!Widget) return nullptr;
 
@@ -286,12 +280,12 @@ UWidgetComponent* ALxAICharacter::CreateMonsterWorldWidget(TSubclassOf<UUserWidg
 void ALxAICharacter::RefreshMonsterBehaviorWidget()
 {
 	if (!bMonsterWidgetsInitialized || !bUsesMonsterWidgets || GetNetMode() == NM_DedicatedServer) return;
-	const bool bShowBehavior = bMonsterInfoVisible && (bShowMonsterBehavior || FieldEncounter.Tier > 0);
+	const bool bShowBehavior = bMonsterInfoVisible;
 	if (bShowBehavior && !MonsterBehaviorWidget)
 	{
 		const TSubclassOf<ULxMonsterBehaviorWidget> WidgetClass = MonsterBehaviorWidgetClass
 			? MonsterBehaviorWidgetClass : TSubclassOf<ULxMonsterBehaviorWidget>(ULxMonsterBehaviorWidget::StaticClass());
-		MonsterBehaviorWidget = CreateMonsterWorldWidget(WidgetClass, FIntPoint(240, 32), 0.65f);
+		MonsterBehaviorWidget = CreateMonsterWorldWidget(WidgetClass, FIntPoint(400, 32), 0.65f);
 	}
 	if (MonsterBehaviorWidget)
 	{
@@ -302,7 +296,14 @@ void ALxAICharacter::RefreshMonsterBehaviorWidget()
 			{
 				const FText Action = bShowMonsterBehavior
 					? ULxAIBehaviorTreeAsset::GetActionLabel(MonsterBehaviorAction) : FText::GetEmpty();
-				if (FieldEncounter.Tier > 0)
+                FString Name = GetCharacterNamingText().ToString();
+                if (Name.IsEmpty() || Name == TEXT("默认名称") || Name == TEXT("默认命名"))
+                {
+                    Name = GetClass()->GetName();
+                    Name.RemoveFromEnd(TEXT("_C"));
+                    Name.RemoveFromEnd(TEXT("角色"));
+                }
+                if (FieldEncounter.Tier > 0)
 				{
 					const TCHAR* Rank = FieldEncounter.bBoss ? TEXT(" 首领") : FieldEncounter.bElite ? TEXT(" 头目") : TEXT("");
 					FString Title = FString::Printf(TEXT("%d级%s"), FieldEncounter.Level, Rank);
@@ -311,10 +312,11 @@ void ALxAICharacter::RefreshMonsterBehaviorWidget()
 						const FGameplayTag Profession = Point->GetFieldProfession();
 						if (Profession.IsValid()) Title = Profession.GetTagLeafName().ToString() + TEXT(" ") + Title;
 					}
-					if (!Action.IsEmpty()) Title += TEXT(" ") + Action.ToString();
+					Title += TEXT(" ") + Name;
+                    if (!Action.IsEmpty()) Title += TEXT(" ") + Action.ToString();
 					Widget->SetBehaviorText(FText::FromString(Title));
 				}
-				else Widget->SetBehaviorText(Action);
+				else Widget->SetBehaviorText(FText::FromString(Action.IsEmpty() ? Name : Name + TEXT(" ") + Action.ToString()));
 			}
 			UpdateMonsterWorldWidgets(0.00f);
 		}
@@ -387,16 +389,21 @@ void ALxAICharacter::UpdateMonsterWorldWidgets(float DeltaSeconds)
 	};
 	if (bMonsterInfoVisible)
 	{
+		const auto* Viewer = Cast<ALxBaseCharacter>(Player->GetPawn());
+		const auto* Attributes = Viewer ? Viewer->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+		const bool bFriendly = Attributes && Attributes->GetCharacterFactionRelation(this) == ELxCharacterFactionRelation::Friendly;
 		const UWidgetComponent* FirstHealthWidget = nullptr;
 		for (const TWeakObjectPtr<UWidgetComponent>& HealthWidget : MonsterHealthWidgets)
 		{
 			if (UWidgetComponent* Component = HealthWidget.Get())
 			{
+				if (auto* Widget = Cast<ULxAICharacterInfoWidget>(Component->GetUserWidgetObject()))
+					Widget->SetFriendlyHealthBar(bFriendly);
 				FaceCamera(*Component);
 				if (!FirstHealthWidget) FirstHealthWidget = Component;
 			}
 		}
-		if (MonsterBehaviorWidget && (bShowMonsterBehavior || FieldEncounter.Tier > 0))
+		if (MonsterBehaviorWidget)
 		{
 			FVector Anchor = FirstHealthWidget ? FirstHealthWidget->GetComponentLocation()
 				: GetActorLocation() + FVector::UpVector * GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
@@ -437,7 +444,7 @@ void ALxAICharacter::HandleMonsterDeath()
 	SetMonsterInfoVisible(false);
 	if (!HasAuthority()) return;
 	ULxGameplayAudioComponent::Emit(this, ELxGameplaySound::MonsterDeath);
-	const auto* Attributes = GetCharacterAttributeComponent();
+	const auto* Attributes = FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	const float StrengthScale = LootReferenceStrength > 0 && Attributes
 		? FMath::Clamp(static_cast<float>(Attributes->CalculateTotalStrength()) / LootReferenceStrength, 0.50f, 2.00f) : 1.00f;
 	TArray<FLxMonsterDeathLoot> Pool = DeathLoot;
@@ -450,14 +457,15 @@ void ALxAICharacter::HandleMonsterDeath()
 		});
 		Pool.AddDefaulted_GetRef().Item = FLxItemQuote(LxTag_Item_Material_Currency_Gold, FieldEncounter.GetGold());
 		Pool.AddDefaulted_GetRef().Item = FLxItemQuote(FieldEncounter.GetMaterial(), FieldEncounter.bElite ? 3 : 1);
-		if (auto* Killer = FieldKiller.Get())
-		{
-			FieldKiller.Reset();
-			if (auto* Data = Killer->GetCharacterDataTransferComponent())
+	}
+	if (auto* Killer = FieldKiller.Get())
+	{
+		FieldKiller.Reset();
+		if (FieldEncounter.Tier > 0)
+			if (auto* Data = Killer->FindComponentByClass<ULxCharacterDataTransactionComponent>())
 				Data->AddProfessionExperienceByType(ELxProfessionType::Combat, static_cast<float>(FieldEncounter.GetExperience()));
-			if (auto* Content = Killer->GetCharacterContentComponent())
-				if (auto* Quests = Content->GetQuestModule()) Quests->RecordFieldKill(FieldEncounter.Tier, FieldEncounter.bElite);
-		}
+		if (auto* Data = Killer->FindComponentByClass<ULxCharacterDataTransactionComponent>())
+			Data->RecordFieldKill(FieldEncounter.Tier, FieldEncounter.bElite, GetQuestMonsterKind());
 	}
 	FLxMonsterDeathLoot& Crystal = Pool.AddDefaulted_GetRef();
 	Crystal.Item = FLxItemQuote(LxRuneEconomy::Crystal(), 2);
@@ -534,16 +542,13 @@ void ALxAICharacter::SpawnMonsterLoot(const TArray<FLxItemQuote>& Rewards)
 			Remaining -= StackCount;
 		}
 	}
-	bool bPlaySound = true;
-	for (int32 Index = 0; Index < Drops.Num(); ++Index)
-	{
-		if (ALxGroundLootActor::SpawnDrop(*this, Drops[Index], Index, Drops.Num(), bPlaySound)) bPlaySound = false;
-	}
+	ALxGroundLootActor::QueueDrops(this, Drops);
 }
 
 void ALxAICharacter::SetSpawnPoint(ALxAISpawnPointActor* InSpawnPoint)
 {
 	SpawnPoint = InSpawnPoint;
+	if (auto* AI = Cast<ALxAIController>(GetController())) AI->RefreshDecisionSchedule();
 	bSpawnedMonster = IsValid(InSpawnPoint);
 	bBossSpawn = false;
 	OnRep_SpawnPoint();
@@ -565,21 +570,36 @@ void ALxAICharacter::OnRep_SpawnPoint()
 	RefreshMonsterBehaviorWidget();
 }
 
+FGameplayTag ALxAICharacter::GetQuestMonsterKind() const
+{
+	if (QuestMonsterKind.IsValid()) return QuestMonsterKind;
+	// 旧蓝图从项目配置继承分类，新蓝图可直接在类默认值中指定。
+	for (const UClass* Type = GetClass(); Type && Type != StaticClass(); Type = Type->GetSuperClass())
+	{
+		FString Tag;
+		if (GConfig->GetString(TEXT("QuestMonsterKinds"), *Type->GetPathName(), Tag, GGameIni))
+			return FGameplayTag::RequestGameplayTag(FName(*Tag), false);
+	}
+	const auto Id = GetCharacterIDTag();
+	return Id.MatchesTag(FGameplayTag::RequestGameplayTag(TEXT("角色.怪物"))) ? Id : FGameplayTag();
+}
+
 void ALxAICharacter::RecordFieldKiller(AActor* Source)
 {
-	if (!HasAuthority() || !FieldEncounter.Tier) return;
+	if (!HasAuthority() || (!FieldEncounter.Tier && !GetQuestMonsterKind().IsValid())) return;
 	// 伙伴保留施术者身份，仅把野外击杀任务和经验记给当前队长。
 	auto* Attacker = FLxCompanionCombat::ResolveSource(Source);
 	const auto* Ally = Cast<ALxAICharacter>(Attacker);
 	FieldKiller = Ally ? Ally->GetPartyLeader() : Cast<ALxPlayerCharacter>(Attacker);
 	if (IsValid(Source) && !FieldKiller.IsValid()) FieldKiller = Cast<ALxPlayerCharacter>(Source->GetInstigator());
 
+	if (!FieldEncounter.Tier) return;
 	// 部分首领树只进入死亡状态，没有执行“死亡”指令。留出 2.00 秒演出时间后，
 	// 仅为仍存活且生命归零的野外怪补走原生命周期，掉落、任务和经验仍统一结算一次。
 	FTimerHandle DeathCheck;
 	GetWorldTimerManager().SetTimer(DeathCheck, FTimerDelegate::CreateWeakLambda(this, [this, Point = SpawnPoint]()
 	{
-		auto* Attributes = GetCharacterAttributeComponent();
+		auto* Attributes = FindComponentByClass<ULxCharacterDataTransactionComponent>();
 		if (!Point.IsValid() || SpawnPoint != Point || !Attributes || !Attributes->IsCharacterAlive()) return;
 		if (GetCurrentHealthRatio() <= 0.00f) Attributes->SetCharacterDead();
 		else FieldKiller.Reset();
@@ -599,12 +619,12 @@ void ALxAICharacter::InitialCharacterInformation()
 	if (bFirstInitialization && HasAuthority() && SpawnPoint.IsValid() && FieldEncounter.Level > 0)
 	{
 		const FGameplayTag Profession = SpawnPoint->GetFieldProfession();
-		if (auto* Module = GetCharacterProfessionComponent(); Module && Profession.IsValid())
+		if (auto* Module = FindComponentByClass<ULxCharacterDataTransactionComponent>(); Module && Profession.IsValid())
 			Module->GrantProfession(Profession, FieldEncounter.Level, false);
 	}
 	if (bFirstInitialization && HasAuthority() && !InitialEquipment.IsEmpty())
 	{
-		if (ULxCharacterEquipmentModule* Equipment = GetCharacterEquipmentComponent())
+		if (ULxCharacterDataTransactionComponent* Equipment = FindComponentByClass<ULxCharacterDataTransactionComponent>())
 		{
 			for (const FGameplayTag& ItemTag : InitialEquipment)
 			{
@@ -617,7 +637,7 @@ void ALxAICharacter::InitialCharacterInformation()
 			}
 		}
 	}
-	if (ULxCharacterEffectComponent* EffectComponent = GetCharacterEffectComponent())
+	if (ULxCharacterDataTransactionComponent* EffectComponent = FindComponentByClass<ULxCharacterDataTransactionComponent>())
 	{
 		EffectComponent->OnCharacterDamageReceived.RemoveDynamic(this, &ALxAICharacter::HandleAIReceivedDamage);
 		EffectComponent->OnCharacterDamageReceived.AddDynamic(this, &ALxAICharacter::HandleAIReceivedDamage);
@@ -631,7 +651,7 @@ void ALxAICharacter::HandleAIReceivedDamage(const FLxDamageReceiveResult& Damage
 	const bool bValidDamage = !DamageReceiveResult.bIgnoredDamage && FMath::IsFinite(Damage) && Damage > 0.00f;
 	if (bValidDamage && HasAuthority() && UsesMonsterDeath())
 	{
-		if (GetCharacterAttributeComponent()->IsCharacterAlive())
+		if (FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive())
 			ULxGameplayAudioComponent::Emit(this, ELxGameplaySound::MonsterHurt);
 		MulticastMonsterDamage(Damage, DamageReceiveResult.PresentationDamageType, DamageReceiveResult.bCriticalHit);
 	}
@@ -695,10 +715,10 @@ void ALxAICharacter::BindCharacterInfoWidgets()
 		UpdateMonsterWorldWidgets(0.00f);
 	}
 
-	if (ULxCharacterAttributeComponent* AttributeComponent = GetCharacterAttributeComponent())
+	if (ULxCharacterDataTransactionComponent* AttributeComponent = FindComponentByClass<ULxCharacterDataTransactionComponent>())
 	{
-		AttributeComponent->OnTypedAttributeSnapshotChanged.RemoveAll(this);
-		AttributeComponent->OnTypedAttributeSnapshotChanged.AddUObject(this, &ALxAICharacter::HandleAIAttributesChanged);
+		AttributeComponent->OnAttributesUpdated.RemoveAll(this);
+		AttributeComponent->OnAttributesUpdated.AddUObject(this, &ALxAICharacter::HandleAIAttributesChanged);
 	}
 
 	RefreshCharacterInfoWidgetsHealth();
@@ -729,7 +749,7 @@ ELxAITargetRelation ALxAICharacter::ResolveBaseTargetRelation(const ALxBaseChara
 		return ELxAITargetRelation::Ignore;
 	}
 
-	const ULxCharacterAttributeComponent* SpecialAttributeComponent = GetCharacterAttributeComponent();
+	const ULxCharacterDataTransactionComponent* SpecialAttributeComponent = FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	if (!SpecialAttributeComponent)
 	{
 		return ELxAITargetRelation::Ignore;
@@ -748,8 +768,8 @@ ELxAITargetRelation ALxAICharacter::ResolveBaseTargetRelation(const ALxBaseChara
 
 float ALxAICharacter::GetCurrentHealthRatio() const
 {
-	const ULxCharacterAttributeComponent* AttributeComponent = GetCharacterAttributeComponent();
-	const ULxCharacterBaseAttributeSet* AttributeSet = AttributeComponent ? AttributeComponent->GetRuntimeAttributeSet() : nullptr;
+	const ULxCharacterDataTransactionComponent* AttributeComponent = FindComponentByClass<ULxCharacterDataTransactionComponent>();
+	const ULxCharacterDataTransactionComponent* AttributeSet = AttributeComponent;
 	if (!AttributeSet)
 	{
 		return 1.0f;

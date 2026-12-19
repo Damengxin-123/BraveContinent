@@ -22,6 +22,22 @@ struct FLxItemExchangeRecipe
 	/** 完成兑换后放入背包的物品及数量。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="交互|配方", DisplayName="产出物品")
 	FLxItemQuote Reward;
+
+	/** 留空沿用常规制作，填写后必须已永久学会该生活符文。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="交互|配方", DisplayName="所需生活符文")
+	FName RequiredRune;
+
+	/** 仅制造或加工配方参与矮人匠神铭刻，任务和兑换的定额不受影响。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="交互|配方", DisplayName="参与种族制作减耗")
+	bool bApplyCraftRacialDiscount = false;
+
+	/** 声望兑换使用的机构。无机构的配方沿用原物品消耗。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="交互|配方", DisplayName="声望机构")
+	ELxReputationFaction ReputationFaction = ELxReputationFaction::None;
+
+	/** 每份成品结算所需的声望。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="交互|配方", DisplayName="声望费用", meta=(ClampMin="0"))
+	int32 ReputationCost = 0;
 };
 
 /** 可复用的静态节点配置；运行时为每个NPC创建独立节点。 */

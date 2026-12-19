@@ -22,9 +22,9 @@ public:
 #if WITH_EDITOR
 	/** 注册透视视口预览，兼容编辑器暂停场景时钟的情况。 */
 	virtual void PostRegisterAllComponents() override;
-	/** 关卡卸载时取消预览回调。 */
-	virtual void PostUnregisterAllComponents() override;
 #endif
+	/** 卸载草甸时释放草地排除盒与编辑器预览回调。 */
+	virtual void PostUnregisterAllComponents() override;
 
 	/** 分批补齐视点附近的地块。 */
 	virtual void Tick(float DeltaSeconds) override;

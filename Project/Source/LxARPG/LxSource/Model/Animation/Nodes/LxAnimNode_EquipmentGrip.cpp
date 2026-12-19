@@ -1,14 +1,12 @@
 #include "LxAnimNode_EquipmentGrip.h"
+#include "LxARPG/LxSource/Player/AnimInstance/LxAnimInstanceBase.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
 #include "LxSource/Model/Animation/DataType/LxMotionSet.h"
-#include "LxSource/Model/BehaviorControl/LxCharacterBehaviorControlComponent.h"
 #include "Animation/AnimInstanceProxy.h"
-#include "LxARPG/LxSource/Model/Item/EquipmentVisual/LxEquipmentVisualComponent.h"
-#include "LxARPG/LxSource/Model/Animation/Logic/LxCharacterAnimationProcessComponent.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
-#include "LxARPG/LxSource/Model/Item/Logic/LxCharacterEquipmentComponent.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Slot/LxItemSlotData.h"
 #include "LxARPG/LxSource/Model/Item/DataType/Equipment/LxEquipment.h"
 #include "BonePose.h"
@@ -69,21 +67,27 @@ void FLxAnimNode_EquipmentGrip::CacheUnarmedGuard(const UAnimSequence* Sequence)
 
 void FLxAnimNode_EquipmentGrip::PreUpdate(const UAnimInstance* Instance)
 {
-    const AActor* Owner = Instance ? Instance->GetOwningActor() : nullptr;
-    const auto* Process = Owner ? Owner->FindComponentByClass<ULxCharacterAnimationProcessComponent>() : nullptr;
-    const auto Motion = Process ? Process->GetCurrentActionAnimationSignal().AnimationType : ELxCharacterMotionType::None;
+    const auto* Anim = Cast<ULxAnimInstanceBase>(Instance);
+    if (Anim && (Anim->ActionPlayback.Style.bDisablePoseCorrections || Anim->BasePlayback.Style.bDisablePoseCorrections))
+    {
+        bTwoHanded = bUnarmedGuard = false;
+        BowNock.Reset();
+        UnarmedGuardWeight = TwoHandWeight = 0.00f;
+        for (int32 Index = 0; Index < 4; ++Index) Weights[Index] = Targets[Index] = 0.00f;
+        return;
+    }
+    const auto* Character = Instance ? Cast<ALxBaseCharacter>(Instance->GetOwningActor()) : nullptr;
+    const auto* Transaction = Character ? Character->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+    const auto Motion = Transaction ? Transaction->GetCurrentActionAnimationSignal().AnimationType : ELxCharacterMotionType::None;
     // 全身受击或倒地时交回原动作，不让持械待势把手臂重新抬起。
-    const auto BaseMotion = Process ? Process->GetCurrentBaseAnimationSignal().AnimationType : ELxCharacterMotionType::None;
+    const auto BaseMotion = Transaction ? Transaction->GetCurrentBaseAnimationSignal().AnimationType : ELxCharacterMotionType::None;
     bTwoHanded = false;
     bUnarmedGuard = false;
-    const auto* Character = Cast<ALxBaseCharacter>(Owner);
     BowNock.Reset();
-    const auto* Equipment = Character ? Character->FindComponentByClass<ULxEquipmentVisualComponent>() : nullptr;
     FVector WorldNock;
-    if (Equipment && Equipment->GetBowNock(WorldNock))
+    if (Transaction && Transaction->GetBowNock(WorldNock))
         BowNock = Instance->GetSkelMeshComponent()->GetComponentTransform().InverseTransformPosition(WorldNock);
-    const auto* Behavior = Character ? Character->GetCharacterBehaviorControlComponent() : nullptr;
-    if (!Behavior || (!Behavior->IsCombatStanceActive() && !BowNock.IsSet()) || Motion == ELxCharacterMotionType::Dead || Motion == ELxCharacterMotionType::Hurt
+    if (!Transaction || (!Transaction->IsCombatStanceActive() && !BowNock.IsSet()) || Motion == ELxCharacterMotionType::Dead || Motion == ELxCharacterMotionType::Hurt
         || Motion == ELxCharacterMotionType::LeftPunch || Motion == ELxCharacterMotionType::RightPunch
         || Motion == ELxCharacterMotionType::Backstep || Motion == ELxCharacterMotionType::UseConsumable
         || BaseMotion == ELxCharacterMotionType::Dead)
@@ -91,16 +95,16 @@ void FLxAnimNode_EquipmentGrip::PreUpdate(const UAnimInstance* Instance)
         for (float& Target : Targets) Target = 0.0f;
         return;
     }
-    auto* Module = Character ? Character->GetCharacterEquipmentComponent() : nullptr;
-    const auto* Main = Module && Module->GetEquipmentSlots().IsValidIndex(0) ? Module->GetEquipmentSlots()[0]->GetItem() : nullptr;
-    const auto* Off = Module && Module->GetEquipmentSlots().IsValidIndex(1) ? Module->GetEquipmentSlots()[1]->GetItem() : nullptr;
+    const auto Slots = Transaction->GetEquipmentSlots();
+    const auto* Main = Slots.IsValidIndex(0) && Slots[0] ? Slots[0]->GetItem() : nullptr;
+    const auto* Off = Slots.IsValidIndex(1) && Slots[1] ? Slots[1]->GetItem() : nullptr;
     const auto* Weapon = Cast<ULxEquipment>(Main);
-    if (bBaseCarry && !Main && !Off && Process)
+    if (bBaseCarry && !Main && !Off)
     {
-        const auto* Set = Process->GetActiveMotionSet();
-        const auto* Sequence = Set ? (Set->UnarmedGuard ? Set->UnarmedGuard.Get()
-            : Set->BodyActions.FindRef(ELxCharacterMotionType::LeftPunch).Get()) : nullptr;
-        if (Sequence && Sequence->GetSkeleton() == Set->Skeleton)
+        const auto* Set = Transaction->GetActiveMotionSet();
+        const auto* Sequence = Set && Set->UnarmedGuard ? Set->UnarmedGuard.Get()
+            : Cast<UAnimSequence>(Transaction->FindMotionAnimation(ELxCharacterMotionType::LeftPunch, {}));
+        if (Sequence && Sequence->GetSkeleton() == Instance->CurrentSkeleton)
         {
             CacheUnarmedGuard(Sequence);
             bUnarmedGuard = true;

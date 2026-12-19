@@ -1,7 +1,7 @@
 #pragma once
 #include "LxPlayerBuilding.h"
 #include "Components/ActorComponent.h"
-#include "Blueprint/UserWidget.h"
+#include "LxARPG/LxSource/Core/Database/LxScreenWidget.h"
 #include "LxHouseControl.generated.h"
 
 /** 控制器所属的建造入口与权威请求。 */
@@ -12,6 +12,20 @@ class ULxHouseControl : public UActorComponent
 public:
     /** 开启控制器同步。 */
     ULxHouseControl();
+    /** 打开当前玩家的播种窗口，保留场景操作。 */
+    UFUNCTION(BlueprintCallable,Category="家园|种植",meta=(DisplayName="打开播种窗口"))
+    void OpenSeeds();
+    /** 关闭播种窗口并清理选择。 */
+    UFUNCTION(BlueprintCallable,Category="家园|种植",meta=(DisplayName="关闭播种窗口"))
+    void CloseSeeds();
+    /** 按背包中实际物品获取种子。 */
+    class ULxItemBase* FindSeed(int32 Crop) const;
+    /** 当前玩家在播种窗口选择的作物编号。 */
+    int32 SelectedSeed = 0;
+    /** 左侧播种窗口，仅属于本地玩家。 */
+    TSharedPtr<class SWidget> SeedPanel;
+    /** 打开窗口前的光标状态。 */
+    bool SeedHadCursor = false;
     /** 定位当前角色的住宅。 */
     ALxPlayerBuilding* Home() const;
     /** 选址或进入建造面板。 */
@@ -41,7 +55,7 @@ public:
 
 /** 蓝图负责布局，原生类负责预览和输入。 */
 UCLASS(Blueprintable,meta=(DisplayName="住宅建造面板"))
-class ULxHousePanel : public UUserWidget
+class ULxHousePanel : public ULxScreenWidget
 {
     GENERATED_BODY()
 public:

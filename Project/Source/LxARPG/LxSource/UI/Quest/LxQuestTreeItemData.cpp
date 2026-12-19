@@ -95,6 +95,7 @@ void LxQuestTreeData::Build(UObject* Owner, const TArray<FLxQuestDetailViewData>
 		Root->bIsSeries = true;
 		// UTreeView 不会自动缩进自定义行；仅多节点系列的子任务需要向右缩进一级。
 		for (auto* Leaf : Leaves) Leaf->Depth = 1;
+		Leaves.Last()->bLastInSeries = true;
 		Root->Children = Leaves;
 		Root->TotalCount = Leaves.Num();
 		Root->State = ELxQuestRuntimeState::Completed;

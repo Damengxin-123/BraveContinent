@@ -1,4 +1,7 @@
 #include "LxAIController.h"
+#include "LxARPG/LxSource/Model/DataTransaction/LxCharacterDataTransactionComponent.h"
+#include "LxARPG/LxSource/Systems/NavigationSystem/LxNpcPathSubsystem.h"
+#include "LxARPG/LxSource/World/InteractionObjects/LxTacticalSmoke.h"
 #include "LxSource/World/AINavigation/LxAIPointActor.h"
 #include "LxSource/World/AISpawn/LxAISpawnPointActor.h"
 #include "LxSource/Model/Item/DataType/Skill/LxSkillItem.h"
@@ -25,14 +28,11 @@
 #include "Perception/AISenseConfig_Hearing.h"
 #include "Perception/AISenseConfig_Sight.h"
 #include "TimerManager.h"
+#include "LxSource/Systems/WorldInfo/LxWorldScheduler.h"
 #include "LxARPG/LxSource/Systems/GameMode/LxARPGGameMode.h"
 #include "LxARPG/LxSource/Systems/MainMenu/LxMainMenuSubsystem.h"
 #include "Engine/GameInstance.h"
 #include "LxARPG/LxSource/Model/AI/Logic/LxAIBehaviorTreeExecutor.h"
-#include "LxARPG/LxSource/Model/BehaviorControl/LxCharacterBehaviorControlComponent.h"
-#include "LxARPG/LxSource/Model/Item/EquipmentVisual/LxEquipmentVisualComponent.h"
-#include "LxARPG/LxSource/Model/Skill/Logic/Skill/LxSkillCastComponent.h"
-#include "LxARPG/LxSource/Model/Attribute/Logic/LxCharacterAttributeComponent.h"
 #include "LxARPG/LxSource/Player/Characters/LxAICharacter.h"
 #include "LxARPG/LxSource/Player/Characters/LxBaseCharacter.h"
 
@@ -78,6 +78,11 @@ void ALxAIController::ReloadCharacterBehavior()
 	FText Error;
 	const bool bUseInstant = EventTree && EventTree->ValidateConfiguration(Error);
 	const bool bNpc = bUseInstant && AICharacter->UsesNpcBehaviorTree();
+	if (bNpc && AICharacter->HasActorBegunPlay())
+	{
+		if (auto* Crowd = GetWorld()->GetSubsystem<ULxNpcPathSubsystem>())
+			Crowd->RegisterNpc(*AICharacter);
+	}
 	if (EventTree && !bUseInstant)
 		UE_LOG(LogTemp, Error, TEXT("角色事件行为树无效：%s"), *Error.ToString());
 	if (!bUseInstant && !Asset) return;
@@ -101,7 +106,7 @@ void ALxAIController::ReloadCharacterBehavior()
 	if (AnalysisSession && (InstantCombat || AICharacter->GetCombatInteractionTree()))
 	{
 		AnalysisSession->OnHostileMotionUpdated.AddUObject(this, &ALxAIController::QueueCombatReaction);
-		AICharacter->GetCharacterBehaviorControlComponent()->OnActionMotionSignalChanged.AddUObject(this, &ALxAIController::HandleOwnActionChanged);
+		AICharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>()->OnActionMotionNative.AddUObject(this, &ALxAIController::HandleOwnActionChanged);
 	}
 	if (!InstantCombat)
 	{
@@ -111,14 +116,11 @@ void ALxAIController::ReloadCharacterBehavior()
 	}
 	if (AICharacter->IsAIAutomaticControlEnabled())
 	{
+		bDecisionEnabled = true;
 		if (!bNpc && !bCompanionBehavior) RunAnalysisDecision();
-		GetWorldTimerManager().SetTimer(AutomaticDecisionTimer, this, &ALxAIController::RunAnalysisDecision, 0.10f, true);
-		if (bSceneBehaviorPaused && !bCompanionBehavior)
-		{
-			bSceneBehaviorPaused = false;
-			SetSceneBehaviorPaused(true);
-		}
-		else if (DrivePauseStart.IsSet()) GetWorldTimerManager().PauseTimer(AutomaticDecisionTimer);
+		RefreshDecisionSchedule();
+		if ((bSceneBehaviorPaused || bNpcDistancePaused) && !bCompanionBehavior)
+			ApplyScenePause(true);
 	}
 }
 
@@ -133,11 +135,11 @@ void ALxAIController::ResetCharacterBehavior()
 	StopMovement();
 	InstantCombat = nullptr;
 	if (ALxAICharacter* Self = GetAICharacter())
-		Self->GetCharacterBehaviorControlComponent()->OnActionMotionSignalChanged.RemoveAll(this);
+		Self->FindComponentByClass<ULxCharacterDataTransactionComponent>()->OnActionMotionNative.RemoveAll(this);
 	UpdateCombatEngagement(false);
 	ClearCombatReaction();
 	DisengagedEnemy.Reset();
-	GetWorldTimerManager().ClearTimer(AutomaticDecisionTimer);
+	StopDecisionSchedule();
 	if (BehaviorTreeExecutor) BehaviorTreeExecutor->ResetExecution();
 	BehaviorTreeExecutor = nullptr;
 	AnalysisSession = nullptr;
@@ -151,6 +153,7 @@ void ALxAIController::OnUnPossess()
 {
 	ResetCharacterBehavior();
 	bSceneBehaviorPaused = false;
+	bNpcDistancePaused = false;
 	DrivePauseStart.Reset();
 	Super::OnUnPossess();
 	ResetPerceptionForPawnChange();
@@ -167,6 +170,7 @@ void ALxAIController::NotifyReceivedAttack()
 {
 	if (!AnalysisSession || DrivePauseStart.IsSet()) return;
 	if (bSceneBehaviorPaused) SetSceneBehaviorPaused(false);
+	WakeDecisions();
 	if (InstantCombat)
 	{
 		bInstantAttacked = true;
@@ -217,6 +221,18 @@ void ALxAIController::SetSceneBehaviorPaused(bool bPaused)
 {
 	if (!HasAuthority() || bSceneBehaviorPaused == bPaused) return;
 	bSceneBehaviorPaused = bPaused;
+	if (!bNpcDistancePaused) ApplyScenePause(bPaused);
+}
+
+void ALxAIController::SetNpcDistancePaused(bool bPaused)
+{
+	if (!HasAuthority() || bNpcDistancePaused == bPaused) return;
+	bNpcDistancePaused = bPaused;
+	if (!bSceneBehaviorPaused) ApplyScenePause(bPaused);
+}
+
+void ALxAIController::ApplyScenePause(bool bPaused)
+{
 	if (bCompanionBehavior) return;
 	LastAnalysisTime = GetWorld()->GetTimeSeconds();
 	if (bPaused)
@@ -224,7 +240,7 @@ void ALxAIController::SetSceneBehaviorPaused(bool bPaused)
 		SuspendInstantCombat();
 		UpdateCombatEngagement(false);
 		ClearCombatReaction();
-		GetWorldTimerManager().PauseTimer(AutomaticDecisionTimer);
+		RefreshDecisionSchedule();
 		if (BehaviorTreeExecutor) BehaviorTreeExecutor->ResetExecution();
 		StopMovement();
 		AIPerceptionComponent->SetSenseEnabled(UAISense_Sight::StaticClass(), false);
@@ -233,7 +249,7 @@ void ALxAIController::SetSceneBehaviorPaused(bool bPaused)
 	else
 	{
 		ApplyPerceptionConfiguration();
-		if (!DrivePauseStart.IsSet()) GetWorldTimerManager().UnPauseTimer(AutomaticDecisionTimer);
+		if (!DrivePauseStart.IsSet()) RefreshDecisionSchedule();
 	}
 }
 
@@ -244,16 +260,18 @@ void ALxAIController::SetDriveBehaviorPaused(bool bPaused)
 	if (bPaused)
 	{
 		DrivePauseStart = LastAnalysisTime;
-		GetWorldTimerManager().PauseTimer(AutomaticDecisionTimer);
+		RefreshDecisionSchedule();
 		ClearCombatReaction();
 		if (BehaviorTreeExecutor) BehaviorTreeExecutor->PauseForDriving();
 		if (InstantCombat) InstantCombat->PauseForDriving();
 		// 技能和闪避动作可能在发起它们的叶节点结束后仍占用移动或朝向。
 		if (ALxAICharacter* Self = GetAICharacter())
 		{
-			if (auto* Equipment = Self->FindComponentByClass<ULxEquipmentVisualComponent>())
-				Equipment->CancelInstantAction(Self->GetCharacterBehaviorControlComponent()->GetCurrentActionMotionSignal().CastId);
-			if (auto* Casting = Self->GetSkillCastComponent()) Casting->CancelCurrentSkillRelease();
+			if (auto* Transaction = Self->FindComponentByClass<ULxCharacterDataTransactionComponent>())
+			{
+				Transaction->CancelInstantAction(Transaction->GetCurrentActionMotionSignal().CastId);
+				if (IsValid(Transaction)) Transaction->CancelManagedCast();
+			}
 		}
 	}
 	else
@@ -262,17 +280,96 @@ void ALxAIController::SetDriveBehaviorPaused(bool bPaused)
 		DrivePauseStart.Reset();
 		if (BehaviorTreeExecutor) BehaviorTreeExecutor->ResumeAfterDriving(Seconds);
 		if (InstantCombat) InstantCombat->ResumeAfterDriving(Seconds);
-		if (!IsBehaviorPaused()) GetWorldTimerManager().UnPauseTimer(AutomaticDecisionTimer);
+		if (!IsBehaviorPaused()) RefreshDecisionSchedule();
 		// 休眠中的角色不会再推进死亡节点，生命耗尽时走通用生命周期，保持休眠状态。
-		else if (ALxAICharacter* Self = GetAICharacter(); Self && Self->GetCurrentHealthRatio() <= 0.00f
-			&& Self->GetCharacterAttributeComponent()->IsCharacterAlive())
-			Self->GetCharacterAttributeComponent()->SetCharacterDead();
+		else if (ALxAICharacter* Self = GetAICharacter(); Self && Self->GetCurrentHealthRatio() <= 0.00f)
+		{
+			if (auto* Transaction = Self->FindComponentByClass<ULxCharacterDataTransactionComponent>(); Transaction && Transaction->IsCharacterAlive())
+				Transaction->SetCharacterDead();
+		}
 	}
+}
+
+void ALxAIController::StopDecisionSchedule()
+{
+	bDecisionEnabled = false;
+	bDecisionWakeRequested = false;
+	RefreshDecisionSchedule();
+}
+
+void ALxAIController::RefreshDecisionSchedule()
+{
+	if (auto* Previous = DecisionPoint.Get()) Previous->TrackDecision(this, false);
+	DecisionPoint.Reset();
+	auto* Queue = GetWorld() ? GetWorld()->GetSubsystem<ULxWorldScheduler>() : nullptr;
+	if (!Queue) return;
+	Queue->Subscribe(ELxPulse::IndependentAI, this);
+	Queue->Cancel(PendingDecision);
+	PendingDecision = 0;
+	auto* Self = GetAICharacter();
+	if (!bDecisionEnabled || IsBehaviorPaused() || !IsValid(Self) || !HasAuthority()) return;
+	if (auto* Point = Self->GetSpawnPoint(); IsValid(Point) && !bCompanionBehavior)
+	{
+		DecisionPoint = Point;
+		Point->TrackDecision(this, true);
+		return;
+	}
+	// 无固定刷怪点的角色保留原决策周期，原有居民管理器仍负责距离休眠。
+	Queue->Subscribe(ELxPulse::IndependentAI, this, FSimpleDelegate::CreateUObject(this, &ThisClass::ScheduleIndependentDecision));
+}
+
+void ALxAIController::ScheduleIndependentDecision()
+{
+	if (DecisionPoint.IsExplicitlyNull()) DispatchDecision(NeedsFastDecision());
+}
+
+void ALxAIController::WakeDecisions()
+{
+	if (!bDecisionEnabled || IsBehaviorPaused()) return;
+	bDecisionWakeRequested = true;
+	if (auto* Point = DecisionPoint.Get()) Point->SetDecisionPeriod(ULxWorldScheduler::Slice);
+}
+
+bool ALxAIController::NeedsFastDecision() const
+{
+	const auto* Self = GetAICharacter();
+	return !Self || Self->GetCurrentHealthRatio() <= 0.00f || bCompanionBehavior || bCombatEngaged ||
+		bReturningHome || bInstantAttacked || InstantEnemy.IsValid() || bDecisionWakeRequested ||
+		(InstantCombat && (InstantCombat->GetState() == ELxInstantState::Combat || InstantCombat->GetState() == ELxInstantState::Flee)) ||
+		(AnalysisSession && AnalysisSession->IsReturningFromChase()) ||
+		GetCurrentAnalysisDecision().Entry != ELxAIBehaviorEntry::Calm;
+}
+
+void ALxAIController::DispatchDecision(bool bUrgent)
+{
+	if (!bDecisionEnabled || IsBehaviorPaused()) return;
+	auto* Queue = GetWorld()->GetSubsystem<ULxWorldScheduler>();
+	if (bUrgent)
+	{
+		Queue->Cancel(PendingDecision);
+		PendingDecision = 0;
+		RunAnalysisDecision();
+	}
+	else if (!PendingDecision)
+	{
+		PendingDecision = Queue->Enqueue(this, FSimpleDelegate::CreateUObject(this, &ThisClass::ExecuteQueuedDecision),
+			ELxWork::Gameplay);
+	}
+}
+
+void ALxAIController::ExecuteQueuedDecision()
+{
+	PendingDecision = 0;
+	if (!bDecisionEnabled || IsBehaviorPaused()) return;
+	if (!DecisionPoint.IsExplicitlyNull() && (!DecisionPoint.IsValid() || !DecisionPoint->DecisionMembers.Contains(this))) return;
+	RunAnalysisDecision();
+	if (NeedsFastDecision()) WakeDecisions();
 }
 
 void ALxAIController::RunAnalysisDecision()
 {
 	if (IsBehaviorPaused()) return;
+	bDecisionWakeRequested = false;
 	TGuardValue<bool> Updating(bUpdatingCharacterBehavior, true);
 	const ALxARPGGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<ALxARPGGameMode>() : nullptr;
 	const ULxMainMenuSubsystem* Menu = GetGameInstance() ? GetGameInstance()->GetSubsystem<ULxMainMenuSubsystem>() : nullptr;
@@ -326,14 +423,15 @@ void ALxAIController::RunAnalysisDecision()
 	for (const TPair<TWeakObjectPtr<AActor>, FLxAITargetMemoryRecord>& Pair : TargetMemory)
 	{
 		const ALxBaseCharacter* Target = Pair.Value.TargetCharacter.Get();
-		if (Pair.Key == DisengagedEnemy || !Target || !Target->GetCharacterAttributeComponent()->IsCharacterAlive() ||
+		if (Pair.Key == DisengagedEnemy || !Target) continue;
+		const auto* Attributes = Target->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+		if (!Attributes || !Attributes->IsCharacterAlive() ||
 			ResolveTargetRelation(Target) != ELxAITargetRelation::Hostile) continue;
 		if (bLeashed && FVector::DistSquared2D(Home, Target->GetActorLocation()) > RadiusSquared) continue;
 		if (Performance)
 		{
-			const auto* Attributes = Target->GetCharacterAttributeComponent()->GetRuntimeAttributeSet();
 			FLxResourceAttributeData Health;
-			if (Attributes && Attributes->GetResourceAttribute(LxTag_Attribute_Resource_Health, Health) && Health.ValueLimit > 0.00f)
+			if (Attributes->GetResourceAttribute(LxTag_Attribute_Resource_Health, Health) && Health.ValueLimit > 0.00f)
 			{
 				const float Ratio = Health.Value / Health.ValueLimit;
 				if (!WeakEnemy || Ratio < WeakRatio) { WeakEnemy = Pair.Key.Get(); WeakRatio = Ratio; }
@@ -416,12 +514,14 @@ void ALxAIController::RunAnalysisDecision()
 	}
 	if (AnalysisSession->IsReturningFromChase() && BehaviorTreeExecutor->HasReachedPatrolDestinationThisTick())
 		AnalysisSession->CompleteChaseReturn();
-	if (NewDecision.Entry == ELxAIBehaviorEntry::CharacterDeath && AICharacter->GetCurrentHealthRatio() <= 0.0f
-		&& AICharacter->GetCharacterAttributeComponent() && !AICharacter->GetCharacterAttributeComponent()->IsCharacterAlive())
+	if (NewDecision.Entry == ELxAIBehaviorEntry::CharacterDeath && AICharacter->GetCurrentHealthRatio() <= 0.0f)
 	{
-		AnalysisSession->CompleteCharacterDeath();
-		ClearCombatReaction();
-		GetWorldTimerManager().ClearTimer(AutomaticDecisionTimer);
+		if (const auto* Transaction = AICharacter->FindComponentByClass<ULxCharacterDataTransactionComponent>(); Transaction && !Transaction->IsCharacterAlive())
+		{
+			AnalysisSession->CompleteCharacterDeath();
+			ClearCombatReaction();
+			StopDecisionSchedule();
+		}
 	}
 	if (bDecisionChanged) OnAIAnalysisDecisionChanged.Broadcast(NewDecision);
 }
@@ -435,21 +535,21 @@ FVector ALxAIController::GetPerformanceHome(const ALxAICharacter& Self) const
 
 void ALxAIController::AdvanceHomeRecovery(ALxAICharacter& Self, const ULxPerformanceTree& Configuration, const FVector& Home)
 {
-	auto* Behavior = Self.GetCharacterBehaviorControlComponent();
+	auto* Transaction = Self.FindComponentByClass<ULxCharacterDataTransactionComponent>();
+	if (!Transaction) return;
 	const double Now = GetWorld()->GetTimeSeconds();
 	const float Tolerance = Configuration.HomeToleranceMeters * MetersToCentimeters;
 	if (FVector::DistSquared2D(Home, Self.GetActorLocation()) > FMath::Square(Tolerance))
 	{
-		if (!Behavior->IsNavigationMoving() && Now >= NextHomeRequest)
+		if (!Transaction->IsNavigationMoving() && Now >= NextHomeRequest)
 		{
-			Behavior->RequestMoveToLocation(Home, Tolerance * 0.80f);
+			Transaction->RequestMoveToLocation(Home * 0.01, Tolerance * 0.008f);
 			NextHomeRequest = Now + 0.50;
 		}
 		return;
 	}
-	if (Behavior->IsNavigationMoving()) Behavior->StopActiveMovement();
-	auto* Casting = Self.GetSkillCastComponent();
-	if (!Casting || !Casting->IsSkillCastIdle()) return;
+	if (Transaction->IsNavigationMoving()) Transaction->StopActiveMovement();
+	if (!Transaction->IsSkillCastIdle()) return;
 	if (Self.GetCurrentHealthRatio() >= 1.00f)
 	{
 		bReturningHome = false;
@@ -470,8 +570,8 @@ void ALxAIController::AdvanceHomeRecovery(ALxAICharacter& Self, const ULxPerform
 		Item->SetRuneSkill(Recipe.Id, FText::FromString(Recipe.Name), Description, nullptr, Flow);
 		RecoveryItem = Item;
 	}
-	const auto Context = Casting->MakeSkillCastContext(&Self, &Self, Self.GetActorLocation(), true);
-	Casting->ReleaseSkillItemDirectly(RecoveryItem, Context);
+	const auto Context = Transaction->MakeSkillCastContext(&Self, &Self, Self.GetActorLocation(), true);
+	Transaction->ReleaseSkillItemDirectly(RecoveryItem, Context);
 }
 
 void ALxAIController::SuspendInstantCombat()
@@ -500,7 +600,7 @@ void ALxAIController::AdvanceNpcBehavior(ALxAICharacter& Npc)
 		InstantCombat->Initialize(Npc, *Npc.GetCharacterBehaviorTree());
 		if (!PendingNpcInteractor.IsValid()) PendingNpcInteractor = Player;
 	}
-	if (!Npc.GetCharacterAttributeComponent()->IsCharacterAlive())
+	if (!Npc.FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive())
 	{
 		InstantCombat->Dispatch(ELxInstantEvent::Death);
 		return;
@@ -562,7 +662,7 @@ void ALxAIController::AdvanceInstantCombat(ALxAICharacter& Self, AActor* Nearest
 	}
 	else if (HealthRatio > FMath::Min(1.00f, Tree->LowHealthRatio + 0.05f)) bInstantLowHealth = false;
 	FLxResourceAttributeData Mana;
-	const auto* Attributes = Self.GetCharacterAttributeComponent()->GetRuntimeAttributeSet();
+	const auto* Attributes = Self.FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	if (Attributes && Attributes->GetResourceAttribute(LxTag_Attribute_Resource_Mana, Mana) && Mana.ValueLimit > 0.00f)
 	{
 		const float Ratio = Mana.Value / Mana.ValueLimit;
@@ -627,7 +727,7 @@ void ALxAIController::DeliverInstantStimuli()
 		if (bRoutesSkillCast && !bConsumable &&
 			(Motion->MotionType == ELxCharacterMotionType::Skill || Motion->SkillId.IsValid()))
 		{
-			const auto* Equipment = Pair.Key->FindComponentByClass<ULxEquipmentVisualComponent>();
+			const auto* Equipment = Pair.Key->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 			if (!Equipment || !Equipment->IsBasicAttackSkill(Motion->SkillId)) Event = ELxInstantEvent::SkillCastObserved;
 		}
 		AnalysisSession->MarkMotionHandled(Pair.Key, Motion->CastId);
@@ -642,24 +742,23 @@ void ALxAIController::UpdateCombatEngagement(bool bEngaged)
 	{
 		ClearCombatReaction(false);
 		if (BehaviorTreeExecutor) BehaviorTreeExecutor->ResetExecution();
-		if (ALxAICharacter* Self = GetAICharacter()) Self->GetCharacterBehaviorControlComponent()->StopActiveMovement();
 	}
+	auto* Self = GetAICharacter();
+	auto* Transaction = Self ? Self->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	if (!bEngaged && Transaction) Transaction->StopActiveMovement();
 	bCombatEngaged = bEngaged;
-	if (ALxAICharacter* Self = GetAICharacter())
-	{
-		Self->GetCharacterBehaviorControlComponent()->SetAICombatEngaged(bEngaged);
-		if (bEngaged && Self->UsesMonsterDeath()) ULxGameplayAudioComponent::Emit(Self, ELxGameplaySound::MonsterAlert);
-	}
+	if (IsValid(Transaction)) Transaction->SetAICombatEngaged(bEngaged);
+	if (bEngaged && IsValid(Self) && Self->UsesMonsterDeath()) ULxGameplayAudioComponent::Emit(Self, ELxGameplaySound::MonsterAlert);
 }
 
 void ALxAIController::SyncHostileMotion(const TWeakObjectPtr<AActor>& Key, ALxBaseCharacter* Target)
 {
 	const ALxAICharacter* Self = GetAICharacter();
 	if (!AnalysisSession || !Self || !Self->HasAuthority()) return;
-	if (Key != DisengagedEnemy && !IsBehaviorPaused() && Self->IsAIAutomaticControlEnabled() && IsValid(Target) &&
-		Target->GetCharacterAttributeComponent()->IsCharacterAlive() &&
-		ResolveTargetRelation(Target) == ELxAITargetRelation::Hostile)
-		AnalysisSession->TrackHostileMotion(Target, Target->GetCharacterBehaviorControlComponent());
+	auto* Transaction = IsValid(Target) ? Target->FindComponentByClass<ULxCharacterDataTransactionComponent>() : nullptr;
+	if (Key != DisengagedEnemy && !IsBehaviorPaused() && Self->IsAIAutomaticControlEnabled() && Transaction &&
+		Transaction->IsCharacterAlive() && ResolveTargetRelation(Target) == ELxAITargetRelation::Hostile)
+		AnalysisSession->TrackHostileMotion(Target, Transaction);
 	else
 		AnalysisSession->ForgetHostileMotion(Key);
 }
@@ -704,14 +803,14 @@ bool ALxAIController::UpdateCombatReaction()
 		return false;
 	}
 	const ULxCombatInteractionTree* Tree = Self->GetCombatInteractionTree();
-	ULxEquipmentVisualComponent* Equipment = Self->FindComponentByClass<ULxEquipmentVisualComponent>();
-	if (!Tree || !Equipment) return false;
+	auto* Transaction = Self->FindComponentByClass<ULxCharacterDataTransactionComponent>();
+	if (!Tree || !Transaction) return false;
 	const double Now = GetWorld()->GetTimeSeconds();
 	if (DamageRetreatExpiresAt > 0.00 && Now > DamageRetreatExpiresAt) DamageRetreatExpiresAt = 0.00;
-	if (DamageRetreatExpiresAt > 0.00 && !Equipment->IsDodging())
+	if (DamageRetreatExpiresAt > 0.00 && !Transaction->IsDodging())
 	{
-		if (Equipment->IsHoldingShield()) Equipment->SetBlocking(false);
-		if (StartAreaRetreat(*Self, *Equipment, DamageRetreatDestination, Now))
+		if (Transaction->IsHoldingShield()) Transaction->SetBlocking(false);
+		if (StartAreaRetreat(*Self, *Transaction, DamageRetreatDestination, Now))
 		{
 			DamageRetreatExpiresAt = 0.00;
 			PendingVisualSkill.Reset();
@@ -721,11 +820,11 @@ bool ALxAIController::UpdateCombatReaction()
 	}
 	if (ConsumableAttackCast.IsValid())
 	{
-		if (Self->GetCharacterBehaviorControlComponent()->GetCurrentActionMotionSignal().CastId == ConsumableAttackCast)
+		if (Transaction->GetCurrentActionMotionSignal().CastId == ConsumableAttackCast)
 			return true;
 		FinishConsumableReaction();
 	}
-	if (ActiveReaction == ELxCombatReaction::Backstep && Equipment->IsDodging()) return true;
+	if (ActiveReaction == ELxCombatReaction::Backstep && Transaction->IsDodging()) return true;
 
 	if (AreaRetreatUntil > 0.00)
 	{
@@ -738,22 +837,22 @@ bool ALxAIController::UpdateCombatReaction()
 		const bool bAttackStillActive = ReactionCast.IsValid() && ReactionTarget.IsValid() &&
 			AnalysisSession->GetHostileMotion(ReactionTarget.Get()).CastId == ReactionCast;
 		const bool bMustLeaveArea = PendingVisualSkill.IsValid() && PendingVisualSkill->IsA<ALxAreaSkillUnitActor>();
-		if (!bMustLeaveArea && Equipment->IsHoldingShield() && Now < BlockUntil && (bProjectileStillVisible || bAttackStillActive))
+		if (!bMustLeaveArea && Transaction->IsHoldingShield() && Now < BlockUntil && (bProjectileStillVisible || bAttackStillActive))
 			return true;
-		Equipment->SetBlocking(false);
+		Transaction->SetBlocking(false);
 	}
 	ActiveReaction = ELxCombatReaction::None;
 	ReactionTarget.Reset();
 	ReactionCast.Invalidate();
 	BlockingProjectile.Reset();
 	if (!BehaviorTreeExecutor || !BehaviorTreeExecutor->CanInterruptCurrentAction() ||
-		!Self->GetSkillCastComponent()->IsSkillCastIdle() || Equipment->IsBodyActionBusy())
+		!Transaction->IsSkillCastIdle() || Transaction->IsBodyActionBusy())
 	{
 		FinishConsumableReaction();
 		return false;
 	}
 
-	if (PendingVisualSkill.IsValid() && TryVisualSkillReaction(*Self, *Equipment, *Tree, Now)) return true;
+	if (PendingVisualSkill.IsValid() && TryVisualSkillReaction(*Self, *Transaction, *Tree, Now)) return true;
 
 	AActor* Target = nullptr;
 	FGuid TargetCast;
@@ -773,20 +872,20 @@ bool ALxAIController::UpdateCombatReaction()
 		Target = Pair.Key.Get();
 		TargetCast = Motion->CastId;
 	}
-	if (!Target) return UpdateConsumableReaction(*Self, *Equipment, *Tree, Now);
+	if (!Target) return UpdateConsumableReaction(*Self, *Transaction, *Tree, Now);
 
 	for (const ELxCombatReaction Reaction : Tree->AttackReactions)
 	{
-		if (Reaction == ELxCombatReaction::Block && Equipment->HasShield() && !Equipment->IsHoldingShield())
+		if (Reaction == ELxCombatReaction::Block && Transaction->HasShield() && !Transaction->IsHoldingShield())
 		{
-			Equipment->SetBlocking(true);
-			if (!Equipment->IsHoldingShield()) continue;
+			Transaction->SetBlocking(true);
+			if (!Transaction->IsHoldingShield()) continue;
 			BlockUntil = Now + Tree->MaxBlockSeconds;
 		}
 		else if (Reaction == ELxCombatReaction::Backstep)
 		{
-			Equipment->Dodge();
-			if (!Equipment->IsDodging()) continue;
+			Transaction->Dodge();
+			if (!Transaction->IsDodging()) continue;
 		}
 		else continue;
 
@@ -795,12 +894,12 @@ bool ALxAIController::UpdateCombatReaction()
 		AnalysisSession->MarkMotionHandled(ReactionTarget, ReactionCast);
 		ActiveReaction = Reaction;
 		FinishConsumableReaction();
-		Self->GetCharacterBehaviorControlComponent()->StopActiveMovement();
+		Transaction->StopActiveMovement();
 		UE_LOG(LogTemp, Log, TEXT("战斗交互树：%s 对 %s 执行%s"), *GetNameSafe(Self),
 			*GetNameSafe(Target), Reaction == ELxCombatReaction::Block ? TEXT("持盾格挡") : TEXT("后撤闪避"));
 		return true;
 	}
-	return UpdateConsumableReaction(*Self, *Equipment, *Tree, Now);
+	return UpdateConsumableReaction(*Self, *Transaction, *Tree, Now);
 }
 
 void ALxAIController::HandleSkillEffectSight(ALxSkillUnitActor& Effect, const FAIStimulus& Stimulus)
@@ -964,7 +1063,7 @@ void ALxAIController::QueueVisualSkillReaction(const ALxAICharacter& Self, ALxSk
 	QueueCombatReaction();
 }
 
-bool ALxAIController::TryVisualSkillReaction(ALxAICharacter& Self, ULxEquipmentVisualComponent& Equipment,
+bool ALxAIController::TryVisualSkillReaction(ALxAICharacter& Self, ULxCharacterDataTransactionComponent& Equipment,
 	const ULxCombatInteractionTree& Tree, double Now)
 {
 	ALxSkillUnitActor* Effect = PendingVisualSkill.Get();
@@ -974,7 +1073,7 @@ bool ALxAIController::TryVisualSkillReaction(ALxAICharacter& Self, ULxEquipmentV
 		return false;
 	}
 
-	ULxCharacterBehaviorControlComponent* Behavior = Self.GetCharacterBehaviorControlComponent();
+	ULxCharacterDataTransactionComponent* Behavior = Self.FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	if (Effect->IsA<ALxAreaSkillUnitActor>())
 	{
 		if (!StartAreaRetreat(Self, Equipment, PendingVisualEscape, Now)) return false;
@@ -1030,14 +1129,14 @@ bool ALxAIController::TryVisualSkillReaction(ALxAICharacter& Self, ULxEquipmentV
 	return false;
 }
 
-bool ALxAIController::StartAreaRetreat(ALxAICharacter& Self, ULxEquipmentVisualComponent& Equipment,
+bool ALxAIController::StartAreaRetreat(ALxAICharacter& Self, ULxCharacterDataTransactionComponent& Equipment,
 	const FVector& Destination, double Now)
 {
 	FinishConsumableReaction();
-	ULxCharacterBehaviorControlComponent* Behavior = Self.GetCharacterBehaviorControlComponent();
+	ULxCharacterDataTransactionComponent* Behavior = Self.FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	constexpr double MaxAreaRetreatSeconds = 2.50;
 	constexpr float AcceptanceRadiusCm = 25.00f;
-	if (Behavior->RequestMoveToLocation(Destination, AcceptanceRadiusCm) &&
+	if (Behavior->RequestMoveToLocation(Destination * 0.01, AcceptanceRadiusCm * 0.01f) &&
 		GetMoveStatus() != EPathFollowingStatus::Idle)
 	{
 		AreaRetreatUntil = Now + MaxAreaRetreatSeconds;
@@ -1057,7 +1156,7 @@ void ALxAIController::FinishAreaRetreat()
 	StopMovement();
 }
 
-bool ALxAIController::UpdateConsumableReaction(ALxAICharacter& Self, ULxEquipmentVisualComponent& Equipment,
+bool ALxAIController::UpdateConsumableReaction(ALxAICharacter& Self, ULxCharacterDataTransactionComponent& Equipment,
 	const ULxCombatInteractionTree& Tree, double Now)
 {
 	if (!bCombatEngaged || !Tree.bReactToConsumableUse || AnalysisSession->IsReturningFromChase())
@@ -1066,7 +1165,7 @@ bool ALxAIController::UpdateConsumableReaction(ALxAICharacter& Self, ULxEquipmen
 		return false;
 	}
 
-	ULxCharacterBehaviorControlComponent* Behavior = Self.GetCharacterBehaviorControlComponent();
+	ULxCharacterDataTransactionComponent* Behavior = Self.FindComponentByClass<ULxCharacterDataTransactionComponent>();
 	const FVector SelfLocation = Self.GetActorLocation();
 	const double ReactionDistance = Tree.ConsumableReactionDistanceMeters * MetersToCentimeters;
 	const double AttackDistance = FMath::Min(ReactionDistance, static_cast<double>(Tree.ConsumableAttackDistanceMeters) * MetersToCentimeters);
@@ -1105,7 +1204,7 @@ bool ALxAIController::UpdateConsumableReaction(ALxAICharacter& Self, ULxEquipmen
 	const FVector Destination = Target ? GetLatestRememberedLocation(*Memory) : SelfLocation;
 	const FVector Offset = Destination - SelfLocation;
 	const double DistanceSquared = Offset.SizeSquared2D();
-	if (!Target || !Target->GetCharacterAttributeComponent()->IsCharacterAlive() ||
+	if (!Target || !Target->FindComponentByClass<ULxCharacterDataTransactionComponent>()->IsCharacterAlive() ||
 		ResolveTargetRelation(Target) != ELxAITargetRelation::Hostile || Now >= ConsumableApproachUntil ||
 		DistanceSquared > FMath::Square(ReactionDistance))
 	{
@@ -1117,7 +1216,7 @@ bool ALxAIController::UpdateConsumableReaction(ALxAICharacter& Self, ULxEquipmen
 	if (DistanceSquared > FMath::Square(AttackDistance))
 	{
 		if (!bIssuedConsumableMove)
-			bIssuedConsumableMove = Behavior->RequestMoveToLocation(Destination, AttackDistance * 0.80);
+			bIssuedConsumableMove = Behavior->RequestMoveToLocation(Destination * 0.01, AttackDistance * 0.008);
 		if (bIssuedConsumableMove && GetMoveStatus() != EPathFollowingStatus::Idle) return true;
 		FinishConsumableReaction();
 		return false;
@@ -1128,7 +1227,7 @@ bool ALxAIController::UpdateConsumableReaction(ALxAICharacter& Self, ULxEquipmen
 	// 等待正常的朝向控制转到正面，再启动使用当前武器的一招普攻。
 	constexpr double MinimumFacingDot = 0.90;
 	if (FVector::DotProduct(Self.GetActorForwardVector(), Offset.GetSafeNormal2D()) < MinimumFacingDot) return true;
-	if (!Equipment.TryStartBasicAttack(FGameplayTag()))
+	if (!Equipment.Attack(FGameplayTag()))
 	{
 		FinishConsumableReaction();
 		return false;
@@ -1145,7 +1244,7 @@ void ALxAIController::FinishConsumableReaction()
 	{
 		if (ALxAICharacter* Self = GetAICharacter())
 		{
-			ULxCharacterBehaviorControlComponent* Behavior = Self->GetCharacterBehaviorControlComponent();
+			ULxCharacterDataTransactionComponent* Behavior = Self->FindComponentByClass<ULxCharacterDataTransactionComponent>();
 			if (bIssuedConsumableMove) Behavior->StopActiveMovement();
 			Behavior->RemoveFacingControlRequest(0.00f);
 		}
@@ -1190,7 +1289,7 @@ void ALxAIController::ClearCombatReaction(bool bClearObservations)
 	ReactionCast.Invalidate();
 	if (ActiveReaction == ELxCombatReaction::Block)
 		if (ALxAICharacter* Self = GetAICharacter())
-			if (ULxEquipmentVisualComponent* Equipment = Self->FindComponentByClass<ULxEquipmentVisualComponent>())
+			if (ULxCharacterDataTransactionComponent* Equipment = Self->FindComponentByClass<ULxCharacterDataTransactionComponent>())
 				Equipment->SetBlocking(false);
 	ActiveReaction = ELxCombatReaction::None;
 }
@@ -1221,6 +1320,8 @@ void ALxAIController::StorePerceivedTarget(AActor* InActor, const ELxAIPerceptio
 	ALxBaseCharacter* Target = Cast<ALxBaseCharacter>(InActor);
 	const ALxAICharacter* Self = GetAICharacter();
 	if (!IsValid(Target) || !Self || Target == Self || !AnalysisSession) return;
+	// 烟雾阻断视线，仍允许受击及声音留下短时线索。
+	if (InSource == ELxAIPerceptionSource::Sight && ALxTacticalSmoke::Obscures(*Self, *Target)) return;
 	float DamageSeconds = 0.00f;
 	const auto* Settings = GetPerceptionSettings(DamageSeconds);
 	if (!Settings) return;
@@ -1246,6 +1347,7 @@ void ALxAIController::StorePerceivedTarget(AActor* InActor, const ELxAIPerceptio
 	if (InSource == ELxAIPerceptionSource::Sight) { Record.SightLocation = InLocation; Record.SightTime = SensedTime; Record.bHasSight = true; }
 	else if (InSource == ELxAIPerceptionSource::Hearing) { Record.HearingLocation = InLocation; Record.HearingTime = SensedTime; Record.bHasHearing = true; }
 	else { Record.OtherLocation = InLocation; Record.OtherTime = SensedTime; Record.bHasOther = true; }
+	if (!bUpdatingCharacterBehavior && (bHostile || ResolveTargetRelation(Target) == ELxAITargetRelation::Hostile)) WakeDecisions();
 	SyncHostileMotion(InActor, Target);
 }
 
@@ -1342,6 +1444,14 @@ void ALxAIController::PruneTargetMemory()
 		Record.bHasSight &= Config.bEnableSight && (Config.SightMemorySeconds == 0.0f || Now - Record.SightTime <= Config.SightMemorySeconds);
 		Record.bHasHearing &= Config.bEnableHearing && (Config.HearingMemorySeconds == 0.0f || Now - Record.HearingTime <= Config.HearingMemorySeconds);
 		Record.bHasOther &= Now - Record.OtherTime <= DamageSeconds;
+		const auto* Self = GetAICharacter();
+		const auto* Target = Record.TargetCharacter.Get();
+		if (Self && Target && ALxTacticalSmoke::Obscures(*Self, *Target))
+		{
+			Record.bHasSight = false;
+			Record.bHasHearing &= Now - Record.HearingTime <= 1.00;
+			Record.bHasOther &= Now - Record.OtherTime <= 1.00;
+		}
 		if (!Record.TargetCharacter.IsValid() || (!Record.bHasSight && !Record.bHasHearing && !Record.bHasOther))
 		{
 			AnalysisSession->ForgetHostileMotion(It.Key());

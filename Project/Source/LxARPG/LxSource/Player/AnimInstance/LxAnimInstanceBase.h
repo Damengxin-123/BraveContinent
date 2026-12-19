@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "LxARPG/LxSource/Model/Animation/DataType/LxMotionProfile.h"
 #include "CoreMinimal.h"
 #include "Animation/AnimInstance.h"
 #include "LxARPG/LxSource/Model/Animation/DataType/LxCharacterAnimationAssetConfig.h"
@@ -19,6 +20,17 @@ class LXARPG_API ULxAnimInstanceBase : public UAnimInstance
 {
 	GENERATED_BODY()
 public:
+	/** 单独叠加的瞄准或装备姿态，缺省沿用程序校正。 */
+	UPROPERTY(Transient, BlueprintReadOnly, Category="角色动画|动作指令", DisplayName="姿态播放指令")
+	FLxMotionPlayback PosturePlayback;
+	/** 游戏线程提交的基础运动快照，动作节点在预更新时取值。 */
+	UPROPERTY(Transient, BlueprintReadOnly, Category="角色动画|动作指令", DisplayName="基础播放指令")
+	FLxMotionPlayback BasePlayback;
+	/** 当前动作快照，含资源、身份及混合参数。 */
+	UPROPERTY(Transient, BlueprintReadOnly, Category="角色动画|动作指令", DisplayName="动作播放指令")
+	FLxMotionPlayback ActionPlayback;
+	/** 同一动作仅调整速度、进度或保持状态时不增加请求编号。 */
+	void ApplyPlayback(const FLxMotionPlayback& Playback, bool bAction, bool bRestart);
 	/** 收集原生排队通知；只接受事件携带的来源，不能借用当前技能编号。 */
 	void CollectAnimationNotify(const FAnimNotifyEventReference& Event);
 	/** 收集角色动作通知的蒙太奇分支点。 */
@@ -34,6 +46,10 @@ public:
 	void ReceiveAnimationEvent(const FLxCharacterAnimationEvent& Event);
 	/** 最近一次姿势更新中匹配到动作播放器的施法编号，用于识别缺少动作的角色。 */
 	FGuid PlayingActionId;
+	/** 最近一次实际求值的动作进度。 */
+	float PlayingPosition = 0.00f;
+	/** 每次动作图提交后增加，用于识别没有姿势刷新的角色。 */
+	uint32 EvaluationSerial = 0;
 	/** 向上层组件发送通知的原生事件。 */
 	FOnLxCharacterAnimationEvent OnAnimationEvent;
 	/** 创建支持动作节点通知开关的动画代理。 */
@@ -45,6 +61,9 @@ public:
 	/** 在通知队列过滤完毕后移除已经销毁的蒙太奇实例记录。 */
 	void PruneActionMontageNotifyFilters();
 private:
+	/** 动作请求启用根运动前保存的动画实例模式。 */
+	TOptional<ERootMotionMode::Type> PreviousRootMode;
+
 	/** 主动画实例统一存放本帧通知，避免更新动画时重入技能逻辑。 */
 	TArray<FLxCharacterAnimationEvent> PendingAnimationEvents;
 	/** 蒙太奇排队通知和分支点共用的播放身份映射。 */
@@ -79,7 +98,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="角色动画|动画配置", DisplayName="默认动画资产")
 	TObjectPtr<UAnimationAsset> DefaultAnimationAsset;
 
-	/** 行为树与动画图共用的动作标识，每帧在游戏线程从行为控制组件同步。 */
+	/** 行为树与动画图共用的动作标识，在游戏线程通过角色事务接口同步。 */
 	UPROPERTY(BlueprintReadOnly, Transient, Category="角色动画|运动", meta=(DisplayName="当前运动类型"))
 	ELxCharacterMotionType CurrentMotionType = ELxCharacterMotionType::Idle;
 
